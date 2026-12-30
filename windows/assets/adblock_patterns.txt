@@ -1,16 +1,16 @@
-# URL substring/pattern rules for Brave-style Shields
+# URL substring/pattern rules for uBlock/Brave-style Shields
 # Lines starting with @@ are allowlist exceptions (checked first)
-# Lines starting with # are comments
 
-# Allowlist common manga image CDNs / readers
+# Allowlist legitimate manga/manhwa image CDNs
 @@mangadex.org/data
 @@uploads.mangadex.org
 @@meo.comick.pictures
 @@webtoon-phinf.pstatic.net
 @@swebtoon-phinf.pstatic.net
 @@mangaplus.shueisha.co.jp
+@@challenges.cloudflare.com
 
-# Ad paths & scripts
+# Ad networks & rotating scan-site banners
 /pagead/
 /pagead2/
 /adsbygoogle
@@ -53,11 +53,35 @@
 /mgid
 /revcontent
 /exoclick
+/exosrv
+/magsrv
+/realsrv
+/tsyndicate
+/dynsrvtbg
 /juicyads
+/jads.co
 /adsterra
+/highperformanceformat
+/effectivegatecpm
+/profitablegatecpm
 /propellerads
 /hilltopads
 /monetag
+/galaksion
+/adskeeper
+/bidgear
+/pubfuture
+/vlitag
+/a-ads.com
+/nutaku
+/hentaiheroes
+/comixharem
+/fapceo
+/hornyvilla
+/stripchat
+/chaturbate
+/bongacams
+/livejasmin
 /fuckadblock
 /blockadblock
 /anti-adblock
@@ -98,3 +122,14 @@
 /invoke.js
 /atoptions
 /zoneid=
+/ad_id=
+/adunit=
+/vast.xml
+/vpaid
+/popads
+/popcash
+/oclasrv
+/onclasrv
+/alwingulla
+/wpadmngr
+/mybestmv

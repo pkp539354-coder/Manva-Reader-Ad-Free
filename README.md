@@ -2,23 +2,23 @@
 
 An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup blocking** and a built-in native **Manga / Manhwa / Webtoon Reader**. Everything runs **100% locally on your phone** — no account, no cloud, and no laptop sync.
 
-## Download — Unified Release **v1.3.0** (Android + Windows PC)
+## Download — Unified Release **v1.4.0** (Android + Windows PC)
 
-All downloads live together on the **[v1.3.0 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.3.0)**:
+All downloads live together on the **[v1.4.0 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.4.0)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[KuroShield-v1.3.0.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-v1.3.0.apk)** | Updates cleanly over v1.0/v1.1/v1.2 |
-| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-Windows-Portable.exe)** | No install — just double-click |
-| **Windows PC (Installer)** | **[KuroShield-Windows-1.3.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-Windows-1.3.0-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.4.0.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.4.0/KuroShield-v1.4.0.apk)** | Updates cleanly over v1.0–v1.3 |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.4.0/KuroShield-Windows-Portable.exe)** | No install — just double-click |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.4.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.4.0/KuroShield-Windows-1.4.0-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.3.0
-- **New Anime / Manhwa Protagonist App Icon** across both **Android** (all launcher mipmaps + adaptive icon + Home hero) and **Windows** (taskbar, Desktop shortcut, `.exe`, and frameless titlebar)!
-- **Unified Release:** Android APK and both Windows `.exe` builds are now published together in the same release.
-- Includes all **v1.2.0** Android upgrades (Zero-Button Fullscreen with invisible corner tap, calibrated 3-finger smooth auto-scroll, ad-gap collapser, verified free Manhwa hubs) and all **YACReader Windows** features (Middle-Mouse Magnifying Glass, live Image Adjustments, Double-Page Spread, local CBZ/ZIP/Folder reader).
+### What's New in v1.4.0
+- **uBlock / EasyList-Grade Built-In Ad Blocker (ON by default, 81,122 rules!)** — upgraded from `3,719` domains to **`80,000` A–Z verified ad/tracker/popunder/adult-ad domains** (Peter Lowe + EasyList + StevenBlack) + **`122` URL patterns** + **`1,000` real EasyList cosmetic CSS hiding rules** on **both Android AND Windows**!
+- **Fixed Ugly `"Web page"` Android Robot Error Boxes:** blocked `<iframe>`s now return clean HTTP `200 OK` blank HTML and blocked ad images return a real 1×1 transparent GIF — plus a live `MutationObserver` deletes 3rd-party/blank ad `<iframe>`s, floating fixed ad drawers, and ad-network banner links (`nutaku`, `a-ads`, `exoclick`, `adsterra`, `jads`, `realsrv`, `magsrv`, `tsyndicate`, `stripchat`, etc.)!
+- Keeps the new **anime / manhwa protagonist app icon** on both platforms, zero-UI fullscreen with invisible corner reveal, calibrated 3-finger auto-scroll, and all **YACReader Windows** features.
 
 ### How to install on Android
-1. Tap **KuroShield-v1.3.0.apk** above on your phone.
+1. Tap **KuroShield-v1.4.0.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
 3. Open **KuroShield**!
 

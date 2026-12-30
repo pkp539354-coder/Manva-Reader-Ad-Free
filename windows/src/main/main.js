@@ -109,7 +109,8 @@ function pushConfigToView(view, tabUrl) {
     cosmeticFiltering: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering,
     antiAdblockDefuse: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.antiAdblockDefuse,
     blockPopups: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.blockPopups,
-    customHideSelectors: site.customHideSelectors || []
+    customHideSelectors: site.customHideSelectors || [],
+    easyListSelectors: adBlock.cosmeticRules || []
   });
 }
 

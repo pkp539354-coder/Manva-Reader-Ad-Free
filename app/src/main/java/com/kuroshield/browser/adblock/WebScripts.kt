@@ -96,8 +96,13 @@ object WebScripts {
     /**
      * Cosmetic filtering CSS + custom user-zapped selectors + sticky/floating manga ad cleanup.
      */
-    fun cosmeticFilterJs(customSelectors: List<String>, defuseAntiAdblock: Boolean): String {
-        val selectorsJson = JSONArray(customSelectors).toString()
+    fun cosmeticFilterJs(
+        customSelectors: List<String>,
+        defuseAntiAdblock: Boolean,
+        easyListSelectors: List<String> = emptyList()
+    ): String {
+        val mergedExtra = (customSelectors + easyListSelectors).distinct()
+        val selectorsJson = JSONArray(mergedExtra).toString()
         val unlockScrollJs = if (defuseAntiAdblock) {
             """
             try {
@@ -132,6 +137,14 @@ object WebScripts {
                 'iframe[src*="tsyndicate"]',
                 'iframe[src*="hilltopads"]',
                 'iframe[src*="a-ads.com"]',
+                'iframe[src*="bidgear"]',
+                'iframe[src*="adskeeper"]',
+                'iframe[src*="pubfuture"]',
+                'iframe[src*="nutaku"]',
+                'iframe[src*="jads.co"]',
+                'iframe[src*="dynsrvtbg"]',
+                'iframe[src*="trafficjunky"]',
+                'iframe[src*="trafficstars"]',
                 '.ad-container', '.ad-wrapper', '.ad-banner', '.ads-container',
                 '.ad-slot', '.ad-unit', '.ad-box', '.advertisement', '.ad_area',
                 '.floating-ad', '.sticky-ad', '.sticky-banner', '.bottom-ad',
@@ -141,34 +154,104 @@ object WebScripts {
                 'div[class*="c-ads"]', 'div[class*="ads-wrap"]', 'div[class*="manga-ad"]',
                 'div[class*="k-ads"]', 'div[class*="code-block"]', 'div[class*="blox"]',
                 'div[class*="ad_pos"]', 'div[class*="banner_slot"]', 'div[id*="asura-ad"]',
+                'div[id*="flame-ad"]', 'div[class*="sticky-footer-ad"]',
                 'a[href*="highperformanceformat"]', 'a[href*="effectivegatecpm"]',
-                'a[href*="profitablegatecpm"]', 'a[href*="exoclick"]'
+                'a[href*="profitablegatecpm"]', 'a[href*="exoclick"]',
+                'a[href*="nutaku"]', 'a[href*="hentaiheroes"]', 'a[href*="comixharem"]',
+                'a[href*="fapceo"]', 'a[href*="hornyvilla"]', 'a[href*="stripchat"]',
+                'a[href*="chaturbate"]', 'a[href*="bongacams"]', 'a[href*="livejasmin"]',
+                'a[href*="juicyads"]', 'a[href*="jads.co"]', 'a[href*="adsterra"]',
+                'a[href*="a-ads.com"]', 'a[href*="magsrv"]', 'a[href*="realsrv"]',
+                'a[href*="tsyndicate"]', 'a[href*="hilltopads"]', 'a[href*="clickadu"]',
+                'a[href*="monetag"]', 'a[href*="popads"]', 'a[href*="popcash"]',
+                'a[href*="trafficjunky"]', 'a[href*="trafficstars"]', 'a[href*="adskeeper"]',
+                'a[href*="bidgear"]', 'a[href*="pubfuture"]', 'a[href*="erogames"]',
+                'a[href*="porngames"]', 'a[href*="adultgames"]'
               ];
-              const userSelectors = $selectorsJson;
-              const all = baseSelectors.concat(userSelectors || []);
+              const extraSelectors = $selectorsJson;
+              const all = baseSelectors.concat(extraSelectors || []);
               let style = document.getElementById('__kuro_cosmetic_css');
               if (!style) {
                 style = document.createElement('style');
                 style.id = '__kuro_cosmetic_css';
                 (document.head || document.documentElement).appendChild(style);
               }
-              style.textContent = all.join(',\n') + ' { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; margin: 0 !important; padding: 0 !important; pointer-events: none !important; }';
+              // Chunk CSS rules safely so a single malformed selector can never break the whole stylesheet
+              const safeChunks = [];
+              for (let i = 0; i < all.length; i += 80) {
+                const slice = all.slice(i, i + 80);
+                safeChunks.push(slice.join(',\n') + ' { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; margin: 0 !important; padding: 0 !important; pointer-events: none !important; }');
+              }
+              style.textContent = safeChunks.join('\n');
 
-              // Remove sneaky invisible full-screen click-trap overlays common on manga sites
-              try {
-                document.querySelectorAll('a, div').forEach(el => {
-                  const cs = getComputedStyle(el);
-                  if ((cs.position === 'fixed' || cs.position === 'absolute') &&
-                      parseInt(cs.zIndex || '0', 10) >= 9999 &&
-                      parseFloat(cs.opacity || '1') <= 0.05 &&
-                      el.offsetWidth > window.innerWidth * 0.7 &&
-                      el.offsetHeight > window.innerHeight * 0.5) {
-                    el.remove();
-                  }
+              const safeEmbedRe = /youtube\.com|youtu\.be|vimeo\.com|cloudflare\.com|recaptcha|hcaptcha|disqus|giscus|twitter\.com|x\.com|reddit\.com|facebook\.com\/plugins/i;
+              const badLinkRe = /highperformanceformat|effectivegatecpm|profitablegatecpm|exoclick|exosrv|magsrv|realsrv|tsyndicate|dynsrvtbg|juicyads|jads\.co|adsterra|a-ads\.com|propellerads|hilltopads|clickadu|monetag|galaksion|adskeeper|bidgear|pubfuture|nutaku|hentaiheroes|comixharem|fapceo|hornyvilla|stripchat|chaturbate|bongacams|livejasmin|popads|popcash|trafficjunky|trafficstars|erogames|porngames|adultgames|directlink|smartlink|alwingulla/i;
+
+              function nukeAdsAndIframes() {
+                try {
+                  // 1. Kill 3rd-party / blank / ad iframes (eliminates ugly Web page green robot boxes!)
+                  document.querySelectorAll('iframe').forEach(fr => {
+                    const src = (fr.getAttribute('src') || fr.src || '').toLowerCase();
+                    if (!src || src === 'about:blank' || src.startsWith('javascript:')) {
+                      const cs = getComputedStyle(fr);
+                      if (cs.position === 'fixed' || fr.offsetHeight >= 40 || fr.offsetWidth >= 100) {
+                        fr.remove();
+                      }
+                      return;
+                    }
+                    if (safeEmbedRe.test(src)) return;
+                    try {
+                      const u = new URL(src, location.href);
+                      if (u.hostname !== location.hostname) {
+                        // Also collapse its fixed parent floating drawer if present
+                        const p = fr.parentElement;
+                        if (p && p !== document.body && getComputedStyle(p).position === 'fixed' && p.offsetHeight < 360) {
+                          p.remove();
+                        } else {
+                          fr.remove();
+                        }
+                      }
+                    } catch(e) { fr.remove(); }
+                  });
+
+                  // 2. Kill image ad banners linking directly to ad / adult-game / popunder domains
+                  document.querySelectorAll('a[href]').forEach(a => {
+                    const href = (a.getAttribute('href') || '').toLowerCase();
+                    if (badLinkRe.test(href)) {
+                      const box = a.closest('div, section, aside');
+                      a.style.setProperty('display', 'none', 'important');
+                      a.remove();
+                      if (box && box !== document.body && !box.querySelector('img, p, h1, h2, h3') && box.offsetHeight < 420) {
+                        box.style.setProperty('display', 'none', 'important');
+                        box.style.setProperty('height', '0', 'important');
+                      }
+                    }
+                  });
+
+                  // 3. Kill sneaky invisible full-screen click traps & floating bottom ad drawers
+                  document.querySelectorAll('a, div, aside, section').forEach(el => {
+                    const cs = getComputedStyle(el);
+                    const isFixed = cs.position === 'fixed' || cs.position === 'sticky';
+                    if (isFixed && parseInt(cs.zIndex || '0', 10) >= 9999 &&
+                        parseFloat(cs.opacity || '1') <= 0.05 &&
+                        el.offsetWidth > window.innerWidth * 0.7 &&
+                        el.offsetHeight > window.innerHeight * 0.5) {
+                      el.remove();
+                    }
+                  });
+                } catch(e){}
+                $unlockScrollJs
+              }
+
+              nukeAdsAndIframes();
+              if (!window.__kuroAdObserver && window.MutationObserver && document.body) {
+                let t = null;
+                window.__kuroAdObserver = new MutationObserver(() => {
+                  clearTimeout(t);
+                  t = setTimeout(nukeAdsAndIframes, 300);
                 });
-              } catch(e){}
-
-              $unlockScrollJs
+                window.__kuroAdObserver.observe(document.body, { childList: true, subtree: true });
+              }
             })();
         """.trimIndent()
     }

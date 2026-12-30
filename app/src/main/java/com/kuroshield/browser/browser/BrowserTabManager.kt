@@ -417,11 +417,11 @@ class BrowserTabManager(
                     store.saveTabs()
                 }
 
-                // Inject cosmetic CSS + user element-zapped selectors + anti-adblock modal unlock
+                // Inject cosmetic CSS (uBlock/EasyList + user element-zapped selectors) + iframe/banner killer
                 val site = store.getShieldsFor(url)
                 if (store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering) {
                     view.evaluateJavascript(
-                        WebScripts.cosmeticFilterJs(site.customHideSelectors, site.antiAdblockDefuse),
+                        WebScripts.cosmeticFilterJs(site.customHideSelectors, site.antiAdblockDefuse, adBlock.cosmeticRules),
                         null
                     )
                 }

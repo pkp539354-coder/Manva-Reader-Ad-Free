@@ -42,10 +42,19 @@ class AdBlockEngine(
     private val context: Context,
     private val store: LocalStore
 ) {
-    private val blockedHosts = ConcurrentHashMap.newKeySet<String>()
+    private val blockedHosts = ConcurrentHashMap.newKeySet<String>(90_000)
     private val allowPatterns = mutableListOf<String>()
     private val blockPatterns = mutableListOf<String>()
+    val cosmeticRules = mutableListOf<String>()
     private val updatedHostsFile = File(context.filesDir, "kuro_data/updated_hosts.txt")
+
+    // Real 1x1 transparent GIF bytes so blocked ad banners never render a broken-image icon
+    private val transparentGifBytes = byteArrayOf(
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80.toByte(),
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+        0x21, 0xF9.toByte(), 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B
+    )
 
     private val trackerKeywords = listOf(
         "analytics", "tracker", "tracking", "telemetry", "pixel", "hotjar", "clarity",
@@ -62,14 +71,15 @@ class AdBlockEngine(
         "trafficstars", "plugrush", "ad-maven", "admaven", "highperformanceformat",
         "profitabledisplaynetwork", "profitablegatecpm", "topcreativeformat",
         "effectivegatecpm", "highcpmgate", "highrevenuegate", "realsrv", "magsrv",
-        "pemsrv", "tsyndicate", "alwingulla", "dolohen", "deloton", "nap5k"
+        "pemsrv", "tsyndicate", "alwingulla", "dolohen", "deloton", "nap5k",
+        "dynsrvtbg", "adskeeper", "bidgear", "pubfuture", "nutaku", "a-ads.com"
     )
 
     @Volatile
     var isReady = false
         private set
 
-    val ruleCount: Int get() = blockedHosts.size + blockPatterns.size
+    val ruleCount: Int get() = blockedHosts.size + blockPatterns.size + cosmeticRules.size
 
     fun loadSync() {
         loadAssets()
@@ -108,6 +118,20 @@ class AdBlockEngine(
             allowPatterns.addAll(allows)
             blockPatterns.clear()
             blockPatterns.addAll(blocks)
+        }
+
+        val cosm = mutableListOf<String>()
+        try {
+            context.assets.open("adblock_cosmetic.txt").use { stream ->
+                BufferedReader(InputStreamReader(stream)).forEachLine { line ->
+                    val s = line.trim()
+                    if (s.isNotEmpty() && !s.startsWith("//")) cosm.add(s)
+                }
+            }
+        } catch (_: Exception) {}
+        synchronized(this) {
+            cosmeticRules.clear()
+            cosmeticRules.addAll(cosm)
         }
     }
 
@@ -162,7 +186,6 @@ class AdBlockEngine(
 
         // Host list suffix matching (fast O(labels))
         if (matchesDomainSet(reqHost, blockedHosts)) {
-            // In Standard mode, allow first-party resources to minimize breakage; in Aggressive, block even 1st-party ad subdomains
             if (!isSameSite || site.blockLevel == ShieldLevel.AGGRESSIVE || reqHost != pageHost) {
                 val reason = if (isTracker(lowerUrl, reqHost)) BlockReason.TRACKER_DOMAIN else BlockReason.AD_DOMAIN
                 return BlockResult(true, reason)
@@ -206,26 +229,42 @@ class AdBlockEngine(
         return popupKeywords.any { lower.contains(it) }
     }
 
+    /**
+     * Returns HTTP 200 OK with clean empty MIME payloads (blank HTML for iframes,
+     * transparent 1x1 GIF for ad images, empty JS/CSS) so WebView NEVER shows
+     * the ugly green Android "Web page not available" iframe error box!
+     */
     fun createEmptyResponse(url: String): WebResourceResponse {
         val lower = url.lowercase()
-        val (mime, body) = when {
+        val headers = mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*")
+        return when {
             lower.endsWith(".js") || lower.contains(".js?") ->
-                "application/javascript" to "/* blocked by KuroShield */"
+                WebResourceResponse(
+                    "application/javascript", "utf-8", 200, "OK", headers,
+                    ByteArrayInputStream("/* blocked by KuroShield */".toByteArray(Charsets.UTF_8))
+                )
             lower.endsWith(".css") || lower.contains(".css?") ->
-                "text/css" to "/* blocked */"
+                WebResourceResponse(
+                    "text/css", "utf-8", 200, "OK", headers,
+                    ByteArrayInputStream("/* blocked */".toByteArray(Charsets.UTF_8))
+                )
             lower.endsWith(".svg") || lower.endsWith(".png") || lower.endsWith(".jpg") ||
-                lower.endsWith(".jpeg") || lower.endsWith(".gif") || lower.endsWith(".webp") ->
-                "image/gif" to ""
-            else -> "text/plain" to ""
+                lower.endsWith(".jpeg") || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".avif") ->
+                WebResourceResponse(
+                    "image/gif", null, 200, "OK", headers,
+                    ByteArrayInputStream(transparentGifBytes)
+                )
+            lower.contains(".json") || lower.contains("/api/") ->
+                WebResourceResponse(
+                    "application/json", "utf-8", 200, "OK", headers,
+                    ByteArrayInputStream("{}".toByteArray(Charsets.UTF_8))
+                )
+            else ->
+                WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", headers,
+                    ByteArrayInputStream("<!doctype html><html><head><style>body{display:none!important;margin:0;padding:0;}</style></head><body></body></html>".toByteArray(Charsets.UTF_8))
+                )
         }
-        return WebResourceResponse(
-            mime,
-            "utf-8",
-            204,
-            "No Content",
-            mapOf("Cache-Control" to "no-store"),
-            ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
-        )
     }
 
     private fun matchesDomainSet(host: String, set: Set<String>): Boolean {

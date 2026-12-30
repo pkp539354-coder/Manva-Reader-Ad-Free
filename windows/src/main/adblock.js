@@ -27,18 +27,30 @@ class AdBlockEngine {
     this.blockedHosts = new Set();
     this.allowPatterns = [];
     this.blockPatterns = [];
+    this.cosmeticRules = [];
     this.updatedFile = path.join(store.dir, 'updated_hosts.txt');
     this.loadSync();
   }
 
   get ruleCount() {
-    return this.blockedHosts.size + this.blockPatterns.length;
+    return this.blockedHosts.size + this.blockPatterns.length + this.cosmeticRules.length;
   }
 
   loadSync() {
     this._loadHostsFile(path.join(this.assetsDir, 'adblock_hosts.txt'));
     this._loadHostsFile(this.updatedFile);
     this._loadPatternsFile(path.join(this.assetsDir, 'adblock_patterns.txt'));
+    this._loadCosmeticFile(path.join(this.assetsDir, 'adblock_cosmetic.txt'));
+  }
+
+  _loadCosmeticFile(filePath) {
+    try {
+      if (!fs.existsSync(filePath)) return;
+      this.cosmeticRules = fs.readFileSync(filePath, 'utf8')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(s => s.length > 0 && !s.startsWith('//'));
+    } catch {}
   }
 
   _loadHostsFile(filePath) {

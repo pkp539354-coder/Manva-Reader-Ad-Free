@@ -132,7 +132,7 @@ if (window === window.top) {
   }
 
   function applyCosmeticAndWebtoonCss() {
-    // 1) Cosmetic ad hiding
+    // 1) Cosmetic ad hiding (uBlock/EasyList + manga ad rules + custom zapped selectors)
     let cs = document.getElementById('__kuro_cosmetic');
     if (settings.cosmeticFiltering) {
       const base = [
@@ -141,20 +141,47 @@ if (window === window.top) {
         'iframe[src*="juicyads"]', 'iframe[src*="adsterra"]', 'iframe[src*="popads"]',
         'iframe[src*="propeller"]', 'iframe[src*="magsrv"]', 'iframe[src*="realsrv"]',
         'iframe[src*="tsyndicate"]', 'iframe[src*="hilltopads"]', 'iframe[src*="a-ads.com"]',
+        'iframe[src*="bidgear"]', 'iframe[src*="adskeeper"]', 'iframe[src*="pubfuture"]',
+        'iframe[src*="nutaku"]', 'iframe[src*="jads.co"]', 'iframe[src*="dynsrvtbg"]',
         '.ad-container', '.ad-wrapper', '.ad-banner', '.ads-container', '.ad-slot', '.ad-unit',
         '.advertisement', '.floating-ad', '.sticky-ad', '.sticky-banner', '.bottom-ad',
         '.top-ad', '.popup-ad', '.pop-overlay', '.mgbox', '.taboola-widget', '[id^="taboola-"]',
         '[id^="outbrain_widget"]', '.OUTBRAIN', '.revcontent', '[data-ad-slot]',
         'div[class*="c-ads"]', 'div[class*="ads-wrap"]', 'div[class*="manga-ad"]',
-        'div[class*="k-ads"]', 'div[class*="code-block"]', 'div[id*="asura-ad"]'
+        'div[class*="k-ads"]', 'div[class*="code-block"]', 'div[id*="asura-ad"]', 'div[id*="flame-ad"]',
+        'a[href*="nutaku"]', 'a[href*="hentaiheroes"]', 'a[href*="stripchat"]', 'a[href*="chaturbate"]',
+        'a[href*="exoclick"]', 'a[href*="juicyads"]', 'a[href*="adsterra"]', 'a[href*="a-ads.com"]',
+        'a[href*="highperformanceformat"]', 'a[href*="effectivegatecpm"]', 'a[href*="realsrv"]',
+        'a[href*="magsrv"]', 'a[href*="tsyndicate"]', 'a[href*="hilltopads"]', 'a[href*="clickadu"]'
       ];
-      const all = base.concat(settings.customHideSelectors || []);
+      const all = base.concat(settings.customHideSelectors || []).concat(settings.easyListSelectors || []);
       if (!cs) {
         cs = document.createElement('style');
         cs.id = '__kuro_cosmetic';
         (document.head || document.documentElement).appendChild(cs);
       }
-      cs.textContent = all.join(',') + ' { display:none!important; height:0!important; min-height:0!important; margin:0!important; padding:0!important; }';
+      const chunks = [];
+      for (let i = 0; i < all.length; i += 80) {
+        chunks.push(all.slice(i, i + 80).join(',') + ' { display:none!important; height:0!important; min-height:0!important; margin:0!important; padding:0!important; }');
+      }
+      cs.textContent = chunks.join('\n');
+
+      // Actively remove 3rd-party / blank ad iframes and adult-game/ad-network banner links
+      const safeEmbedRe = /youtube\.com|youtu\.be|vimeo\.com|cloudflare\.com|recaptcha|hcaptcha|disqus|giscus|twitter\.com|x\.com|reddit\.com/i;
+      const badLinkRe = /highperformanceformat|effectivegatecpm|profitablegatecpm|exoclick|exosrv|magsrv|realsrv|tsyndicate|dynsrvtbg|juicyads|jads\.co|adsterra|a-ads\.com|propellerads|hilltopads|clickadu|monetag|galaksion|adskeeper|bidgear|pubfuture|nutaku|hentaiheroes|comixharem|fapceo|hornyvilla|stripchat|chaturbate|bongacams|livejasmin|popads|popcash|trafficjunky|trafficstars|erogames|porngames|adultgames/i;
+      try {
+        document.querySelectorAll('iframe').forEach(fr => {
+          const src = (fr.getAttribute('src') || fr.src || '').toLowerCase();
+          if (safeEmbedRe.test(src)) return;
+          if (!src || src === 'about:blank') { fr.remove(); return; }
+          try {
+            if (new URL(src, location.href).hostname !== location.hostname) fr.remove();
+          } catch { fr.remove(); }
+        });
+        document.querySelectorAll('a[href]').forEach(a => {
+          if (badLinkRe.test((a.getAttribute('href') || '').toLowerCase())) a.remove();
+        });
+      } catch {}
     } else if (cs) cs.remove();
 
     // 2) Seamless webtoon panel fit & gap collapse
