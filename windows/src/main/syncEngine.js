@@ -1,0 +1,467 @@
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const crypto = require('crypto');
+
+const GIST_FILENAME = 'kuroshield_sync.json';
+const PBKDF2_ITER = 100000;
+const POLL_INTERVAL_MS = 4500;
+
+const DEFAULT_SYNC_CONFIG = {
+  enabled: false,
+  token: '',
+  gistId: '',
+  passphrase: '',
+  liveMirrorTabs: true,
+  syncLibrary: true,
+  syncBookmarks: true,
+  syncScroll: true,
+  deviceId: 'windows-' + crypto.randomUUID().slice(0, 8),
+  lastSyncAt: 0,
+  lastPushAt: 0,
+  lastAppliedRemoteAt: 0
+};
+
+function wrapEnvelope(payload, passphrase) {
+  if (!passphrase || !String(passphrase).trim()) {
+    return JSON.stringify({ v: 1, enc: false, data: payload });
+  }
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.pbkdf2Sync(String(passphrase), salt, PBKDF2_ITER, 32, 'sha256');
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag(); // 16-byte tag appended to match Java AES/GCM/NoPadding
+  const ct = Buffer.concat([encrypted, tag]);
+  return JSON.stringify({
+    v: 1,
+    enc: true,
+    alg: 'AES-256-GCM',
+    iter: PBKDF2_ITER,
+    salt: salt.toString('base64'),
+    iv: iv.toString('base64'),
+    ct: ct.toString('base64')
+  });
+}
+
+function unwrapEnvelope(raw, passphrase) {
+  const env = JSON.parse(raw);
+  if (!env.enc) return env.data || env;
+  if (!passphrase || !String(passphrase).trim()) {
+    throw new Error('Sync data is encrypted — enter your matching passphrase');
+  }
+  const iter = Number(env.iter || PBKDF2_ITER);
+  const salt = Buffer.from(env.salt, 'base64');
+  const iv = Buffer.from(env.iv, 'base64');
+  const ctAndTag = Buffer.from(env.ct, 'base64');
+  if (ctAndTag.length < 16) throw new Error('Corrupt encrypted sync payload');
+  const ct = ctAndTag.subarray(0, ctAndTag.length - 16);
+  const tag = ctAndTag.subarray(ctAndTag.length - 16);
+  const key = crypto.pbkdf2Sync(String(passphrase), salt, iter, 32, 'sha256');
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    return JSON.parse(plain);
+  } catch {
+    throw new Error('Wrong encryption passphrase');
+  }
+}
+
+function friendlyHttpError(code, body = '') {
+  if (code === 401) return 'Invalid or expired GitHub token (401)';
+  if (code === 403) return /rate limit/i.test(body) ? 'GitHub API rate limit hit (403)' : "Token needs 'gist' permission (403)";
+  if (code === 404) return 'Gist ID not found or token lacks access (404)';
+  return `GitHub HTTP ${code}`;
+}
+
+function httpsJsonRequest(method, urlStr, token, bodyObj = null) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const payload = bodyObj ? JSON.stringify(bodyObj) : null;
+    const req = https.request(
+      {
+        method,
+        hostname: u.hostname,
+        port: u.port || 443,
+        path: u.pathname + u.search,
+        timeout: 15000,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'KuroShield-Windows/1.7.0',
+          ...(payload
+            ? {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Content-Length': Buffer.byteLength(payload)
+              }
+            : {})
+        }
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('end', () => resolve({ code: res.statusCode || 0, text }));
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('Network timeout')); });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+class GistSyncEngine {
+  constructor(store, hooks = {}) {
+    this.store = store;
+    this.configFile = path.join(store.dir, 'sync_config.json');
+    this.config = this._loadConfig();
+    this.statusMessage = this.config.enabled ? 'Ready to sync' : 'Not configured';
+    this.isSyncing = false;
+    this.suppressPushUntilMs = 0;
+    this.pushTimer = null;
+    this.pollTimer = null;
+    this.getTabsSnapshot = hooks.getTabsSnapshot || (() => ({ tabs: store.tabs, activeTabId: null }));
+    this.onApplyRemoteTabs = hooks.onApplyRemoteTabs || (() => {});
+    this.onDataChanged = hooks.onDataChanged || (() => {});
+    this.onStatusChanged = hooks.onStatusChanged || (() => {});
+  }
+
+  _loadConfig() {
+    try {
+      if (!fs.existsSync(this.configFile)) return { ...DEFAULT_SYNC_CONFIG, deviceId: 'windows-' + crypto.randomUUID().slice(0, 8) };
+      const parsed = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+      return { ...DEFAULT_SYNC_CONFIG, ...parsed };
+    } catch {
+      return { ...DEFAULT_SYNC_CONFIG, deviceId: 'windows-' + crypto.randomUUID().slice(0, 8) };
+    }
+  }
+
+  _saveConfig() {
+    try {
+      fs.mkdirSync(this.store.dir, { recursive: true });
+      const text = JSON.stringify(this.config, null, 2);
+      const tmp = this.configFile + '.tmp';
+      try {
+        fs.writeFileSync(tmp, text, 'utf8');
+        fs.renameSync(tmp, this.configFile);
+      } catch {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+        fs.writeFileSync(this.configFile, text, 'utf8');
+      }
+    } catch {}
+  }
+
+  getPublicState() {
+    return {
+      ...this.config,
+      configured: this.isConfigured(),
+      statusMessage: this.statusMessage,
+      isSyncing: this.isSyncing
+    };
+  }
+
+  isConfigured() {
+    return !!(this.config.token && this.config.token.trim() && this.config.gistId && this.config.gistId.trim());
+  }
+
+  _emitStatus(msg) {
+    this.statusMessage = msg;
+    try { this.onStatusChanged(this.getPublicState()); } catch {}
+  }
+
+  updateConfig(patch = {}) {
+    this.config = { ...this.config, ...patch };
+    this._saveConfig();
+    if (this.config.enabled && this.isConfigured()) {
+      this._emitStatus('Connected • Waiting for sync');
+      this.startPolling();
+    } else {
+      this.stopPolling();
+      this._emitStatus(this.isConfigured() ? 'Paused' : 'Not configured');
+    }
+    return this.getPublicState();
+  }
+
+  startPolling() {
+    this.stopPolling();
+    if (!this.config.enabled || !this.isConfigured()) return;
+    this.pollTimer = setInterval(() => {
+      if (this.config.enabled && this.isConfigured() && !this.isSyncing) {
+        this.pullNow(true).catch(() => {});
+      }
+    }, POLL_INTERVAL_MS);
+    setTimeout(() => {
+      if (this.config.enabled && this.isConfigured() && !this.isSyncing) {
+        this.pullNow(true).catch(() => {});
+      }
+    }, 1500);
+  }
+
+  stopPolling() {
+    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+    if (this.pushTimer) { clearTimeout(this.pushTimer); this.pushTimer = null; }
+  }
+
+  schedulePush(delayMs = 1500) {
+    if (!this.config.enabled || !this.isConfigured() || Date.now() < this.suppressPushUntilMs) return;
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => {
+      if (this.config.enabled && Date.now() >= this.suppressPushUntilMs) {
+        this.pushNow(true).catch(() => {});
+      }
+    }, delayMs);
+  }
+
+  _buildPayload() {
+    const { tabs, activeTabId } = this.getTabsSnapshot();
+    const publicTabs = (tabs || []).filter(t => !t.isPrivate && (t.url.startsWith('http://') || t.url.startsWith('https://')));
+    const activeTab = publicTabs.find(t => t.id === activeTabId);
+    const activeTabUrl = activeTab ? activeTab.url : '';
+
+    const scrolls = {};
+    if (this.config.syncScroll) {
+      Object.entries(this.store.scrollPositions || {})
+        .filter(([k]) => k.startsWith('http://') || k.startsWith('https://'))
+        .slice(-120)
+        .forEach(([k, v]) => { scrolls[k] = v; });
+    }
+
+    const bookmarks = this.config.syncBookmarks
+      ? (this.store.bookmarks || [])
+          .filter(b => b.url && (b.url.startsWith('http://') || b.url.startsWith('https://')))
+          .slice(0, 100)
+          .map(b => ({ title: b.title || '', url: b.url }))
+      : [];
+
+    const library = this.config.syncLibrary
+      ? (this.store.library || [])
+          .filter(m => m.sourceUrl && (m.sourceUrl.startsWith('http://') || m.sourceUrl.startsWith('https://')))
+          .slice(0, 200)
+          .map(m => ({
+            title: m.title || '',
+            sourceUrl: m.sourceUrl,
+            lastReadUrl: m.lastReadUrl || m.sourceUrl,
+            lastChapterTitle: m.lastChapterTitle || '',
+            lastPageIndex: m.lastPageIndex || 0,
+            totalPages: m.totalPages || 0,
+            coverUrl: m.coverUrl || '',
+            status: String(m.status || 'READING').toUpperCase(),
+            isFavorite: !!m.favorite,
+            chaptersRead: m.chaptersRead || 1,
+            lastReadTime: m.lastReadTime || 0
+          }))
+      : [];
+
+    return {
+      v: 1,
+      deviceId: this.config.deviceId,
+      deviceName: 'Windows PC',
+      updatedAt: Date.now(),
+      tabs: publicTabs.slice(0, 25).map(t => ({
+        url: t.url,
+        title: t.title || '',
+        isManga: !!t.isManga,
+        scrollY: this.store.getScrollPosition(t.url) || 0,
+        active: t.id === activeTabId
+      })),
+      activeTabUrl,
+      scrollPositions: scrolls,
+      bookmarks,
+      library
+    };
+  }
+
+  _applyRemotePayload(remote) {
+    let dataChanged = false;
+
+    if (this.config.syncScroll && remote.scrollPositions) {
+      for (const [url, y] of Object.entries(remote.scrollPositions)) {
+        if ((url.startsWith('http://') || url.startsWith('https://')) && Number(y) > 60) {
+          this.store.setScrollPosition(url, Number(y));
+        }
+      }
+    }
+
+    if (this.config.syncBookmarks && Array.isArray(remote.bookmarks)) {
+      const existing = new Set(this.store.bookmarks.map(b => b.url));
+      let added = false;
+      for (const b of remote.bookmarks) {
+        if (b && b.url && b.url.startsWith('http') && !existing.has(b.url)) {
+          existing.add(b.url);
+          this.store.bookmarks.push({
+            title: b.title || this.store.domainOf(b.url),
+            url: b.url,
+            badge: 'SYNCED',
+            subtitle: this.store.domainOf(b.url),
+            color: '#14B8A6'
+          });
+          added = true;
+        }
+      }
+      if (added) { this.store.saveBookmarks(); dataChanged = true; }
+    }
+
+    if (this.config.syncLibrary && Array.isArray(remote.library)) {
+      let changed = false;
+      for (const m of remote.library) {
+        if (!m || !m.sourceUrl || !m.sourceUrl.startsWith('http')) continue;
+        const last = m.lastReadUrl || m.sourceUrl;
+        const remoteTime = Number(m.lastReadTime || 0);
+        const existing = this.store.library.find(e => e.sourceUrl === m.sourceUrl || e.lastReadUrl === last || e.lastReadUrl === m.sourceUrl);
+        if (existing) {
+          if (remoteTime > (existing.lastReadTime || 0)) {
+            existing.lastReadUrl = last;
+            existing.lastChapterTitle = m.lastChapterTitle || existing.lastChapterTitle;
+            existing.lastPageIndex = Number(m.lastPageIndex || 0);
+            existing.totalPages = Number(m.totalPages || existing.totalPages || 0);
+            existing.chaptersRead = Math.max(existing.chaptersRead || 1, Number(m.chaptersRead || 1));
+            existing.favorite = !!(existing.favorite || m.isFavorite);
+            existing.lastReadTime = remoteTime;
+            changed = true;
+          }
+        } else {
+          this.store.library.push({
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            title: m.title || this.store.domainOf(m.sourceUrl),
+            sourceUrl: m.sourceUrl,
+            lastReadUrl: last,
+            lastChapterTitle: m.lastChapterTitle || '',
+            lastPageIndex: Number(m.lastPageIndex || 0),
+            totalPages: Number(m.totalPages || 0),
+            coverUrl: m.coverUrl || '',
+            status: m.status === 'COMPLETED' ? 'Completed' : m.status === 'PLAN_TO_READ' ? 'Plan to Read' : m.status === 'ON_HOLD' ? 'On Hold' : 'Reading',
+            favorite: !!m.isFavorite,
+            chaptersRead: Number(m.chaptersRead || 1),
+            lastReadTime: remoteTime || Date.now()
+          });
+          changed = true;
+        }
+      }
+      if (changed) { this.store.saveLibrary(); dataChanged = true; }
+    }
+
+    if (this.config.liveMirrorTabs && Array.isArray(remote.tabs)) {
+      const valid = remote.tabs.filter(t => t && t.url && (t.url.startsWith('http://') || t.url.startsWith('https://')));
+      this.onApplyRemoteTabs(valid, remote.activeTabUrl || '');
+    }
+
+    if (dataChanged) this.onDataChanged();
+  }
+
+  async createSecretGist(token, passphrase = '') {
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) return { ok: false, error: 'Enter a GitHub token first' };
+    try {
+      const payload = this._buildPayload();
+      const envelope = wrapEnvelope(payload, passphrase);
+      const { code, text } = await httpsJsonRequest('POST', 'https://api.github.com/gists', cleanToken, {
+        description: 'KuroShield Encrypted Sync (Private)',
+        public: false,
+        files: { [GIST_FILENAME]: { content: envelope } }
+      });
+      if (code < 200 || code >= 300) return { ok: false, error: friendlyHttpError(code, text) };
+      const parsed = JSON.parse(text);
+      if (!parsed.id) return { ok: false, error: 'GitHub did not return a Gist ID' };
+      this.config.token = cleanToken;
+      this.config.passphrase = passphrase || '';
+      this.config.gistId = parsed.id;
+      this.config.enabled = true;
+      this.config.lastPushAt = Date.now();
+      this.config.lastSyncAt = this.config.lastPushAt;
+      this._saveConfig();
+      this.startPolling();
+      this._emitStatus('Created & synced!');
+      return { ok: true, gistId: parsed.id, state: this.getPublicState() };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async pushNow(silent = false) {
+    if (!this.isConfigured()) return { ok: false, error: 'Set GitHub Token and Gist ID first' };
+    if (this.isSyncing) return { ok: true, message: 'Already syncing' };
+    this.isSyncing = true;
+    if (!silent) this._emitStatus('Pushing to private Gist...');
+    try {
+      const payload = this._buildPayload();
+      const envelope = wrapEnvelope(payload, this.config.passphrase);
+      const { code, text } = await httpsJsonRequest(
+        'PATCH',
+        `https://api.github.com/gists/${this.config.gistId.trim()}`,
+        this.config.token.trim(),
+        { files: { [GIST_FILENAME]: { content: envelope } } }
+      );
+      if (code < 200 || code >= 300) {
+        const err = friendlyHttpError(code, text);
+        this._emitStatus(`Error: ${err}`);
+        return { ok: false, error: err };
+      }
+      this.config.lastPushAt = Date.now();
+      this.config.lastSyncAt = this.config.lastPushAt;
+      this._saveConfig();
+      this._emitStatus(`Synced (${payload.tabs.length} tabs pushed)`);
+      return { ok: true, message: `Pushed ${payload.tabs.length} tabs`, state: this.getPublicState() };
+    } catch (e) {
+      this._emitStatus(`Sync error: ${e.message}`);
+      return { ok: false, error: e.message };
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  async pullNow(silent = false, force = false) {
+    if (!this.isConfigured()) return { ok: false, error: 'Set GitHub Token and Gist ID first' };
+    if (this.isSyncing) return { ok: true, message: 'Already syncing' };
+    this.isSyncing = true;
+    if (!silent) this._emitStatus('Pulling from private Gist...');
+    try {
+      const { code, text } = await httpsJsonRequest(
+        'GET',
+        `https://api.github.com/gists/${this.config.gistId.trim()}`,
+        this.config.token.trim(),
+        null
+      );
+      if (code < 200 || code >= 300) {
+        const err = friendlyHttpError(code, text);
+        this._emitStatus(`Error: ${err}`);
+        return { ok: false, error: err };
+      }
+      const gistJson = JSON.parse(text);
+      const fileObj = gistJson?.files?.[GIST_FILENAME];
+      if (!fileObj) return { ok: false, error: `Missing ${GIST_FILENAME} in Gist` };
+      let raw = fileObj.content || '';
+      if ((fileObj.truncated || !raw) && fileObj.raw_url) {
+        const r = await httpsJsonRequest('GET', fileObj.raw_url, this.config.token.trim(), null);
+        if (r.code >= 200 && r.code < 300) raw = r.text;
+      }
+      if (!raw) return { ok: true, message: 'Remote Gist is empty' };
+      const remote = unwrapEnvelope(raw, this.config.passphrase);
+      if (!force && remote.deviceId === this.config.deviceId) {
+        this.config.lastSyncAt = Date.now();
+        this._saveConfig();
+        return { ok: true, message: 'Up to date' };
+      }
+      if (!force && Number(remote.updatedAt || 0) <= Number(this.config.lastAppliedRemoteAt || 0)) {
+        return { ok: true, message: 'Up to date' };
+      }
+      this.suppressPushUntilMs = Date.now() + 3000;
+      this._applyRemotePayload(remote);
+      this.config.lastAppliedRemoteAt = Number(remote.updatedAt || Date.now());
+      this.config.lastSyncAt = Date.now();
+      this._saveConfig();
+      const count = Array.isArray(remote.tabs) ? remote.tabs.length : 0;
+      this._emitStatus(`Synced from ${remote.deviceName || 'Phone'} (${count} tabs)`);
+      return { ok: true, message: `Synced ${count} tabs from ${remote.deviceName || 'other device'}`, state: this.getPublicState() };
+    } catch (e) {
+      this._emitStatus(`Sync error: ${e.message}`);
+      return { ok: false, error: e.message };
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+}
+
+module.exports = { GistSyncEngine, wrapEnvelope, unwrapEnvelope, GIST_FILENAME };

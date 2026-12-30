@@ -18,6 +18,8 @@ class KuroApplication : Application() {
         private set
     lateinit var localComicEngine: com.kuroshield.browser.reader.LocalComicEngine
         private set
+    lateinit var syncEngine: com.kuroshield.browser.sync.GistSyncEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +30,7 @@ class KuroApplication : Application() {
         imageLoader = ImageLoader(this)
         offlineDownloader = OfflineDownloader(this, store)
         localComicEngine = com.kuroshield.browser.reader.LocalComicEngine(this, store)
+        syncEngine = com.kuroshield.browser.sync.GistSyncEngine(this, store)
     }
 
     companion object {

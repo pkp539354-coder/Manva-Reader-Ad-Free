@@ -4,6 +4,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { LocalStore, HOME_URL } = require('./store');
 const { AdBlockEngine } = require('./adblock');
+const { GistSyncEngine } = require('./syncEngine');
 const { openLocalArchive, openLocalFolder } = require('./comicArchive');
 
 // Safe GPU / sandbox flags for Windows 10/11 portable & unsigned builds
@@ -45,6 +46,7 @@ const SEARCH_URLS = {
 let mainWin = null;
 let store = null;
 let adBlock = null;
+let syncEngine = null;
 const views = new Map(); // tabId -> WebContentsView
 const wcIdToTabId = new Map(); // webContents.id -> tabId (O(1) lookup for webRequest!)
 const tabStats = new Map(); // tabId -> { ads, trackers, popups, upgraded }
@@ -126,8 +128,72 @@ function buildState() {
     savedData: adBlock.formatSavedData(
       store.settings.totalAdsBlocked + store.settings.totalTrackersBlocked + store.settings.totalPopupsBlocked
     ),
-    dataDir: store.dir
+    dataDir: store.dir,
+    syncState: syncEngine ? syncEngine.getPublicState() : null
   };
+}
+
+function applyRemoteTabs(remoteTabs, activeUrl) {
+  try {
+    if (!mainWin || mainWin.isDestroyed() || !Array.isArray(remoteTabs) || !remoteTabs.length) return;
+    const privateTabs = store.tabs.filter(t => t.isPrivate);
+    const existingPublic = store.tabs.filter(t => !t.isPrivate && t.url !== HOME_URL);
+    const pool = [...existingPublic];
+    const keptIds = new Set();
+    const nextPublic = [];
+    let targetActiveId = null;
+
+    for (const rt of remoteTabs) {
+      if (!rt || !rt.url) continue;
+      const idx = pool.findIndex(t => t.url === rt.url);
+      let tab;
+      if (idx >= 0) {
+        tab = pool.splice(idx, 1)[0];
+        if (rt.title) tab.title = rt.title;
+        if (rt.isManga) tab.isManga = true;
+      } else {
+        tab = createTab(rt.url, false, false);
+        if (tab && rt.title) tab.title = rt.title;
+        if (tab && rt.isManga) tab.isManga = true;
+        // createTab pushed onto store.tabs; pull it out cleanly for ordered rebuild
+        store.tabs = store.tabs.filter(t => t.id !== tab.id);
+      }
+      if (tab) {
+        keptIds.add(tab.id);
+        nextPublic.push(tab);
+        if (rt.active || (activeUrl && rt.url === activeUrl)) targetActiveId = tab.id;
+      }
+    }
+
+    // Safely remove public tabs closed on the other device
+    for (const old of existingPublic) {
+      if (!keptIds.has(old.id)) {
+        const v = views.get(old.id);
+        views.delete(old.id);
+        tabStats.delete(old.id);
+        tabMeta.delete(old.id);
+        if (v) {
+          const wc = safeWC(v);
+          if (wc) wcIdToTabId.delete(wc.id);
+          try { if (!mainWin.isDestroyed()) mainWin.contentView.removeChildView(v); } catch {}
+          setImmediate(() => { try { if (wc && !wc.isDestroyed()) wc.close(); } catch {} });
+        }
+      }
+    }
+
+    store.tabs = [...nextPublic, ...privateTabs];
+    store.saveTabs();
+
+    const currentlyPrivate = privateTabs.some(t => t.id === activeTabId);
+    if (!currentlyPrivate) {
+      activeTabId = targetActiveId || (nextPublic[0] ? nextPublic[0].id : activeTabId);
+    }
+    layoutActiveView();
+    scheduleEmitState(true);
+    sendUI('toast', `Synced ${remoteTabs.length} tabs from Phone`);
+  } catch (e) {
+    logCrash('applyRemoteTabs', e);
+  }
 }
 
 // Debounced emitState prevents the 500x/sec webRequest IPC storm that caused crashes on Windows!
@@ -365,6 +431,7 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
     if (!tab.isPrivate) {
       store.addHistory(navUrl, tab.title || navUrl, tab.isManga);
       store.saveTabs();
+      syncEngine?.schedulePush();
     }
     pushConfigToView(view, navUrl, false);
     scheduleEmitState(false);
@@ -397,6 +464,7 @@ function selectTab(id) {
   }
   layoutActiveView();
   scheduleEmitState(true);
+  if (!tab.isPrivate) syncEngine?.schedulePush();
 }
 
 function closeTab(id) {
@@ -432,6 +500,7 @@ function closeTab(id) {
   }
   layoutActiveView();
   scheduleEmitState(true);
+  if (!removed.isPrivate) syncEngine?.schedulePush();
 }
 
 function setFullscreenState(force) {
@@ -654,6 +723,33 @@ function setupIpc() {
     sendUI('toast', 'Cleared local history, scroll positions & cookies');
     scheduleEmitState(true);
   });
+  // Encrypted Phone <-> PC Sync (Private GitHub Gist)
+  ipcMain.handle('sync:getState', () => syncEngine ? syncEngine.getPublicState() : null);
+  ipcMain.handle('sync:updateConfig', (_e, patch) => {
+    if (!syncEngine) return null;
+    const st = syncEngine.updateConfig(patch || {});
+    scheduleEmitState(true);
+    return st;
+  });
+  ipcMain.handle('sync:createGist', async (_e, { token, passphrase }) => {
+    if (!syncEngine) return { ok: false, error: 'Sync not ready' };
+    const res = await syncEngine.createSecretGist(token, passphrase);
+    scheduleEmitState(true);
+    return res;
+  });
+  ipcMain.handle('sync:pushNow', async () => {
+    if (!syncEngine) return { ok: false, error: 'Sync not ready' };
+    const res = await syncEngine.pushNow(false);
+    scheduleEmitState(true);
+    return res;
+  });
+  ipcMain.handle('sync:pullNow', async () => {
+    if (!syncEngine) return { ok: false, error: 'Sync not ready' };
+    const res = await syncEngine.pullNow(false, true);
+    scheduleEmitState(true);
+    return res;
+  });
+
   ipcMain.handle('app:openExternal', (_e, url) => shell.openExternal(url));
 
   ipcMain.handle('win:minimize', () => { if (mainWin && !mainWin.isDestroyed()) mainWin.minimize(); });
@@ -785,6 +881,9 @@ function createWindow() {
       createTab(HOME_URL, false, true);
     }
     if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible()) mainWin.show();
+    if (syncEngine && syncEngine.config.enabled && syncEngine.isConfigured()) {
+      syncEngine.startPolling();
+    }
   });
 }
 
@@ -816,6 +915,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     clearStartMarker();
+    if (syncEngine) syncEngine.stopPolling();
     if (store) store.flushAll();
   });
 
@@ -824,6 +924,12 @@ if (!gotLock) {
       crashLogPath = path.join(app.getPath('userData'), 'crash.log');
       store = new LocalStore(app.getPath('userData'));
       adBlock = new AdBlockEngine(path.join(__dirname, '..', '..', 'assets'), store);
+      syncEngine = new GistSyncEngine(store, {
+        getTabsSnapshot: () => ({ tabs: store.tabs, activeTabId }),
+        onApplyRemoteTabs: (remoteTabs, activeUrl) => applyRemoteTabs(remoteTabs, activeUrl),
+        onDataChanged: () => scheduleEmitState(true),
+        onStatusChanged: (st) => sendUI('sync:status', st)
+      });
       configureShieldsOnSession(session.defaultSession, false);
       setupIpc();
       createWindow();
@@ -837,6 +943,7 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     clearStartMarker();
+    if (syncEngine) syncEngine.stopPolling();
     if (store) store.flushAll();
     app.quit();
   });

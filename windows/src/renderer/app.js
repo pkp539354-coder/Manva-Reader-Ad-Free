@@ -81,6 +81,11 @@ function render() {
     $('shieldCount').style.display = 'none';
   }
 
+  // Sync indicator
+  const syncOn = !!(state.syncState?.enabled && state.syncState?.configured);
+  $('btnSync').classList.toggle('teal', syncOn);
+  $('btnSync').title = syncOn ? `Cloud Sync ON — ${state.syncState.statusMessage || 'Synced'}` : 'Cloud Sync (Phone ↔ PC)';
+
   // Home View
   $('homeView').classList.toggle('hidden', !isHome);
   if (isHome) renderHome();
@@ -359,6 +364,7 @@ function openMenuPanel() {
         <button id="mCbz" class="primary-btn">Open Local CBZ / ZIP</button>
         <button id="mFld" class="secondary-btn">Open Image Folder</button>
         <button id="mReader" class="secondary-btn">📖 Web Reader Mode</button>
+        <button id="mSync" class="secondary-btn">⇄ Phone ↔ PC Sync</button>
       </div>
       <div class="btn-row">
         <button id="mPrevCh" class="secondary-btn">‹ Prev Chapter (P)</button>
@@ -387,6 +393,7 @@ function openMenuPanel() {
     body.querySelector('#mCbz').onclick = () => { closeModal(); window.kuroUI.openLocalArchive(); };
     body.querySelector('#mFld').onclick = () => { closeModal(); window.kuroUI.openLocalFolder(); };
     body.querySelector('#mReader').onclick = () => { closeModal(); window.kuroUI.extractChapter(); };
+    body.querySelector('#mSync').onclick = openSyncPanel;
     body.querySelector('#mPrevCh').onclick = () => { closeModal(); window.kuroUI.jumpChapter('prev'); };
     body.querySelector('#mNextCh').onclick = () => { closeModal(); window.kuroUI.jumpChapter('next'); };
     body.querySelector('#mZoomOut').onclick = () => window.kuroUI.pageZoom(-0.15);
@@ -399,6 +406,106 @@ function openMenuPanel() {
     body.querySelector('#mClear').onclick = () => { window.kuroUI.clearBrowsingData(); closeModal(); };
     body.querySelector('#mSearch').onchange = (e) => window.kuroUI.updateSettings({ searchEngine: e.target.value });
     body.querySelector('#mRest').onchange = (e) => window.kuroUI.updateSettings({ restoreTabsOnStart: e.target.checked });
+  });
+}
+
+async function openSyncPanel() {
+  const s = (await window.kuroUI.getSyncState()) || {
+    enabled: false, token: '', gistId: '', passphrase: '',
+    liveMirrorTabs: true, syncLibrary: true, syncBookmarks: true, syncScroll: true,
+    statusMessage: 'Not configured'
+  };
+  openModal('Cloud Sync — Phone ↔ Windows PC', (body) => {
+    body.innerHTML = `
+      <div id="syncStatusBox" style="padding:10px 12px;border-radius:10px;background:var(--elevated);border:1px solid var(--border);font-size:12.5px;color:${s.enabled && s.configured ? 'var(--green)' : 'var(--muted)'}">
+        <strong>Status:</strong> <span id="syncStatusTxt"></span><br/>
+        <span style="color:var(--muted);font-size:11.5px">Works on 4G/5G mobile data, hotspot &amp; Wi-Fi — no home Wi-Fi or servers needed.</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <label style="font-size:12px;color:var(--muted)">GitHub Token (only needs <code>gist</code> permission)</label>
+        <input id="syTok" type="password" placeholder="ghp_... or github_pat_..." style="background:var(--elevated);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;user-select:text" />
+        <label style="font-size:12px;color:var(--muted)">Secret Gist ID (leave blank and click Create Gist)</label>
+        <input id="syId" type="text" placeholder="e.g. a1b2c3d4e5f6..." style="background:var(--elevated);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;user-select:text" />
+        <label style="font-size:12px;color:var(--muted)">Encryption Passphrase (optional, AES-256-GCM — must match Android)</label>
+        <input id="syPass" type="password" placeholder="Optional secret passphrase" style="background:var(--elevated);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;user-select:text" />
+      </div>
+      <div class="field-row"><label>Enable Auto-Sync (polls every ~4.5s)</label><input id="syOn" type="checkbox" ${s.enabled ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Live Mirror Open Tabs &amp; Active Page</label><input id="syMirror" type="checkbox" ${s.liveMirrorTabs ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Sync Manga Library &amp; Progress</label><input id="syLib" type="checkbox" ${s.syncLibrary ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Sync Bookmarks &amp; Scroll Positions</label><input id="syBm" type="checkbox" ${s.syncBookmarks ? 'checked' : ''} /></div>
+      <div class="btn-row">
+        <button id="sySave" class="primary-btn">Save &amp; Connect</button>
+        <button id="syCreate" class="secondary-btn">Create Secret Gist</button>
+        <button id="syCopy" class="secondary-btn">Copy Gist ID</button>
+        <button id="syPush" class="secondary-btn">↑ Push Now</button>
+        <button id="syPull" class="secondary-btn">↓ Pull Now</button>
+      </div>
+      <details style="background:var(--elevated);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--muted)">
+        <summary style="cursor:pointer;font-weight:700;color:var(--text)">How It Works (3-Step Setup)</summary>
+        <ol style="margin:8px 0 0 18px;display:flex;flex-direction:column;gap:4px">
+          <li>Create a GitHub token at <strong>github.com/settings/tokens</strong> with ONLY the <strong>gist</strong> permission.</li>
+          <li>Paste the token here (or on Android) and click <strong>Create Secret Gist</strong>. Add an optional passphrase for AES-256 encryption.</li>
+          <li>Paste the <strong>same Token, Gist ID &amp; Passphrase</strong> into the other device and click <strong>Save &amp; Connect</strong>.</li>
+        </ol>
+        <p style="margin-top:8px">Private tabs, logins/cookies, and local CBZ/CBR/PDF files are <strong>never</strong> synced.</p>
+      </details>
+    `;
+    body.querySelector('#syncStatusTxt').textContent = s.statusMessage || 'Not configured';
+    body.querySelector('#syTok').value = s.token || '';
+    body.querySelector('#syId').value = s.gistId || '';
+    body.querySelector('#syPass').value = s.passphrase || '';
+
+    const collectPatch = () => ({
+      enabled: body.querySelector('#syOn').checked,
+      token: body.querySelector('#syTok').value.trim(),
+      gistId: body.querySelector('#syId').value.trim(),
+      passphrase: body.querySelector('#syPass').value,
+      liveMirrorTabs: body.querySelector('#syMirror').checked,
+      syncLibrary: body.querySelector('#syLib').checked,
+      syncBookmarks: body.querySelector('#syBm').checked,
+      syncScroll: body.querySelector('#syBm').checked
+    });
+
+    body.querySelector('#sySave').onclick = async () => {
+      const res = await window.kuroUI.updateSyncConfig(collectPatch());
+      body.querySelector('#syncStatusTxt').textContent = res?.statusMessage || 'Saved';
+      showToast(res?.enabled && res?.configured ? 'Sync enabled!' : 'Sync settings saved');
+    };
+    body.querySelector('#syCreate').onclick = async (e) => {
+      const tok = body.querySelector('#syTok').value.trim();
+      const pass = body.querySelector('#syPass').value;
+      if (!tok) return showToast('Paste your GitHub token first');
+      e.target.disabled = true; e.target.textContent = 'Creating...';
+      const res = await window.kuroUI.createSyncGist(tok, pass);
+      e.target.disabled = false; e.target.textContent = 'Create Secret Gist';
+      if (res.ok) {
+        body.querySelector('#syId').value = res.gistId;
+        body.querySelector('#syOn').checked = true;
+        body.querySelector('#syncStatusTxt').textContent = `Created & synced! Gist ID: ${res.gistId}`;
+        showToast('Secret Gist created! Copy ID to Android.');
+      } else {
+        body.querySelector('#syncStatusTxt').textContent = `Error: ${res.error}`;
+        showToast(res.error || 'Failed to create Gist');
+      }
+    };
+    body.querySelector('#syCopy').onclick = async () => {
+      const id = body.querySelector('#syId').value.trim();
+      if (!id) return showToast('No Gist ID yet');
+      await navigator.clipboard.writeText(id);
+      showToast('Copied Gist ID!');
+    };
+    body.querySelector('#syPush').onclick = async () => {
+      await window.kuroUI.updateSyncConfig(collectPatch());
+      const res = await window.kuroUI.syncPushNow();
+      body.querySelector('#syncStatusTxt').textContent = res.ok ? res.message : `Error: ${res.error}`;
+      showToast(res.ok ? res.message : res.error);
+    };
+    body.querySelector('#syPull').onclick = async () => {
+      await window.kuroUI.updateSyncConfig(collectPatch());
+      const res = await window.kuroUI.syncPullNow();
+      body.querySelector('#syncStatusTxt').textContent = res.ok ? res.message : `Error: ${res.error}`;
+      showToast(res.ok ? res.message : res.error);
+    };
   });
 }
 
@@ -568,6 +675,7 @@ $('btnAutoScroll').onclick = () => window.kuroUI.toggleAutoScroll();
 $('btnReader').onclick = () => window.kuroUI.extractChapter();
 $('btnFullscreen').onclick = () => window.kuroUI.toggleFullscreen();
 $('btnShields').onclick = openShieldsPanel;
+$('btnSync').onclick = openSyncPanel;
 $('btnLibrary').onclick = openLibraryPanel;
 $('btnMenu').onclick = openMenuPanel;
 
@@ -578,6 +686,7 @@ $('btnClose').onclick = () => window.kuroUI.winClose();
 $('homeOpenCbz').onclick = () => window.kuroUI.openLocalArchive();
 $('homeOpenFolder').onclick = () => window.kuroUI.openLocalFolder();
 $('btnSeeLibrary').onclick = openLibraryPanel;
+$('homeBtnSync').onclick = openSyncPanel;
 $('homeBtnHistory').onclick = openHistoryPanel;
 $('homeBtnBookmarks').onclick = openBookmarksPanel;
 $('homeBtnShields').onclick = openShieldsPanel;
@@ -613,6 +722,13 @@ window.addEventListener('keydown', (e) => {
 // Events from main process
 window.kuroUI.onEvent((channel, payload) => {
   if (channel === 'state:updated') { state = payload; render(); }
+  else if (channel === 'sync:status') {
+    if (state) state.syncState = payload;
+    const syncOn = !!(payload?.enabled && payload?.configured);
+    $('btnSync').classList.toggle('teal', syncOn);
+    const txt = document.getElementById('syncStatusTxt');
+    if (txt && payload?.statusMessage) txt.textContent = payload.statusMessage;
+  }
   else if (channel === 'toast') showToast(payload);
   else if (channel === 'reader:open') openReader(payload);
   else if (channel === 'find:result') $('findCount').textContent = `${payload.activeMatchOrdinal}/${payload.matches}`;

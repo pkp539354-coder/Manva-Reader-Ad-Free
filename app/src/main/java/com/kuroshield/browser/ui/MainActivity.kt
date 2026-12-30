@@ -216,6 +216,21 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         ReaderSession.onNavigateInBrowser = { url ->
             runOnUiThread { loadUrlInCurrentTab(url) }
         }
+        app.syncEngine.getTabsSnapshot = {
+            tabManager.tabs.toList() to tabManager.currentTabId
+        }
+        app.syncEngine.onApplyRemoteTabs = { remoteTabs, activeUrl ->
+            if (!isFinishing && !isDestroyed) {
+                val target = tabManager.applyRemoteTabs(remoteTabs, activeUrl)
+                if (target != null) {
+                    displayTab(target)
+                    showGestureToast("Synced ${remoteTabs.size} tabs from PC")
+                }
+            }
+        }
+        app.syncEngine.onDataChanged = {
+            if (!isFinishing && !isDestroyed) refreshHomeDashboard()
+        }
 
         setupInsetsAndSystemBars()
         setupToolbar()
@@ -1025,6 +1040,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             updateShieldBadge(tab)
         }
         updateTabCountBadge()
+        if (!tab.isPrivate) app.syncEngine.schedulePush()
     }
 
     override fun onProgressChanged(tab: BrowserTab, progress: Int) {
@@ -1439,6 +1455,11 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         addMenuRow(R.drawable.ic_incognito, "New Private Tab", R.color.accent_private) { displayTab(tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true)) }
         addMenuRow(R.drawable.ic_book, "Manga Library", R.color.accent_manga) { showLibrarySheet() }
         addMenuRow(R.drawable.ic_book, "Local Comic Reader (CBZ/CBR/PDF/Folder)", R.color.accent_manga) { showLocalReaderSheet() }
+        addMenuRow(
+            R.drawable.ic_share,
+            "Cloud Sync (Phone ↔ PC): ${if (app.syncEngine.config.enabled && app.syncEngine.isConfigured()) "ON" else "OFF"}",
+            if (app.syncEngine.config.enabled && app.syncEngine.isConfigured()) R.color.accent_green else R.color.accent_manga
+        ) { showSyncDialog() }
         if (WebtoonAppHelper.isWebtoonUrl(tab.url)) {
             addMenuRow(R.drawable.ic_share, "Open in WEBTOON App", R.color.accent_green) {
                 WebtoonAppHelper.openInWebtoonApp(this, tab.url) { loadUrlInCurrentTab(it) }
@@ -2072,12 +2093,227 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     13 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.6.0")
-                        .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, and WEBTOON App handoff.\n\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Tap right corner in fullscreen for controls • 3-finger tap for auto-scroll\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no sync).")
+                        .setTitle("KuroShield v1.7.0")
+                        .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (works on 4G/5G mobile data & hotspot, no home Wi-Fi needed)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
                         .setPositiveButton("OK", null)
+                        .setNeutralButton("Sync Settings") { _, _ -> showSyncDialog() }
                         .show()
                 }
             }.show()
+    }
+
+    // ---- Encrypted Phone <-> PC Sync Dialog (Private GitHub Gist) ----
+    private fun showSyncDialog() {
+        val cfg = app.syncEngine.config
+        val scroll = android.widget.ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(52, 24, 52, 16)
+        }
+        scroll.addView(box)
+
+        val tvStatus = TextView(this).apply {
+            text = "Status: ${app.syncEngine.statusMessage}\nMode: Works on 4G/5G mobile data, hotspot & Wi-Fi (no home Wi-Fi needed)"
+            textSize = 12.5f
+            setTextColor(getColor(if (cfg.enabled && app.syncEngine.isConfigured()) R.color.accent_green else R.color.text_secondary))
+            setPadding(0, 0, 0, 18)
+        }
+        val etToken = EditText(this).apply {
+            hint = "GitHub Token (needs 'gist' permission)"
+            setText(cfg.token)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val etGistId = EditText(this).apply {
+            hint = "Secret Gist ID (leave blank to auto-create)"
+            setText(cfg.gistId)
+        }
+        val etPass = EditText(this).apply {
+            hint = "Encryption Passphrase (optional, AES-256)"
+            setText(cfg.passphrase)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val swEnabled = MaterialSwitch(this).apply {
+            text = "Enable Auto-Sync (every ~4.5s while open)"
+            isChecked = cfg.enabled
+            setPadding(0, 14, 0, 6)
+        }
+        val swMirror = MaterialSwitch(this).apply {
+            text = "Live Mirror Open Tabs & Active Page"
+            isChecked = cfg.liveMirrorTabs
+            setPadding(0, 6, 0, 6)
+        }
+        val swLib = MaterialSwitch(this).apply {
+            text = "Sync Manga Library & Reading Progress"
+            isChecked = cfg.syncLibrary
+            setPadding(0, 6, 0, 6)
+        }
+        val swBm = MaterialSwitch(this).apply {
+            text = "Sync Bookmarks & Scroll Positions"
+            isChecked = cfg.syncBookmarks
+            setPadding(0, 6, 0, 12)
+        }
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnCreate = MaterialButton(this).apply {
+            text = "Create Gist"
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 8 }
+        }
+        val btnCopy = MaterialButton(this).apply {
+            text = "Copy ID"
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 8 }
+        }
+        btnRow.addView(btnCreate)
+        btnRow.addView(btnCopy)
+
+        val btnRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnPush = MaterialButton(this).apply {
+            text = "Push Now"
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 8 }
+        }
+        val btnPull = MaterialButton(this).apply {
+            text = "Pull Now"
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 8 }
+        }
+        btnRow2.addView(btnPush)
+        btnRow2.addView(btnPull)
+
+        val tvHint = TextView(this).apply {
+            text = "Tip: Private tabs & local comic files (CBZ/CBR/PDF) NEVER leave your phone. Your token is stored only on this device."
+            textSize = 11.5f
+            setTextColor(getColor(R.color.text_muted))
+            setPadding(0, 14, 0, 0)
+        }
+
+        box.addView(tvStatus)
+        box.addView(etToken)
+        box.addView(etGistId)
+        box.addView(etPass)
+        box.addView(swEnabled)
+        box.addView(swMirror)
+        box.addView(swLib)
+        box.addView(swBm)
+        box.addView(btnRow)
+        box.addView(btnRow2)
+        box.addView(tvHint)
+
+        fun applyFormToConfig(enableOverride: Boolean? = null) {
+            app.syncEngine.updateConfig(
+                cfg.copy(
+                    enabled = enableOverride ?: swEnabled.isChecked,
+                    token = etToken.text.toString().trim(),
+                    gistId = etGistId.text.toString().trim(),
+                    passphrase = etPass.text.toString(),
+                    liveMirrorTabs = swMirror.isChecked,
+                    syncLibrary = swLib.isChecked,
+                    syncBookmarks = swBm.isChecked,
+                    syncScroll = swBm.isChecked
+                )
+            )
+        }
+
+        btnCreate.setOnClickListener {
+            val tok = etToken.text.toString().trim()
+            val pass = etPass.text.toString()
+            if (tok.isBlank()) {
+                Toast.makeText(this, "Paste your GitHub token first (tap 'How It Works')", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            btnCreate.isEnabled = false
+            tvStatus.text = "Creating secret GitHub Gist..."
+            lifecycleScope.launch {
+                val res = app.syncEngine.createSecretGist(tok, pass)
+                btnCreate.isEnabled = true
+                res.onSuccess { id ->
+                    etGistId.setText(id)
+                    swEnabled.isChecked = true
+                    app.syncEngine.startPolling()
+                    tvStatus.text = "Created & synced! Gist ID: $id"
+                    Toast.makeText(this@MainActivity, "Secret Gist created! Copy ID to Windows.", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    tvStatus.text = "Error: ${err.message}"
+                    Toast.makeText(this@MainActivity, err.message ?: "Failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        btnCopy.setOnClickListener {
+            val id = etGistId.text.toString().trim()
+            if (id.isBlank()) {
+                Toast.makeText(this, "No Gist ID yet", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("KuroShield Gist ID", id))
+            Toast.makeText(this, "Copied Gist ID!", Toast.LENGTH_SHORT).show()
+        }
+
+        btnPush.setOnClickListener {
+            applyFormToConfig()
+            tvStatus.text = "Pushing..."
+            lifecycleScope.launch {
+                val res = app.syncEngine.pushNow(silent = false)
+                res.onSuccess {
+                    tvStatus.text = "Status: $it"
+                    Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    tvStatus.text = "Error: ${it.message}"
+                    Toast.makeText(this@MainActivity, it.message ?: "Push failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        btnPull.setOnClickListener {
+            applyFormToConfig()
+            tvStatus.text = "Pulling..."
+            lifecycleScope.launch {
+                val res = app.syncEngine.pullNow(silent = false, force = true)
+                res.onSuccess {
+                    tvStatus.text = "Status: $it"
+                    Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    tvStatus.text = "Error: ${it.message}"
+                    Toast.makeText(this@MainActivity, it.message ?: "Pull failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Cloud Sync (Phone ↔ PC)")
+            .setView(scroll)
+            .setPositiveButton("Save") { _, _ ->
+                applyFormToConfig()
+                if (app.syncEngine.config.enabled && app.syncEngine.isConfigured()) {
+                    app.syncEngine.startPolling()
+                    Toast.makeText(this, "Sync enabled!", Toast.LENGTH_SHORT).show()
+                } else {
+                    app.syncEngine.stopPolling()
+                }
+            }
+            .setNeutralButton("How It Works") { _, _ -> showSyncHelpDialog() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSyncHelpDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("How Phone ↔ PC Sync Works")
+            .setMessage(
+                "KuroShield syncs using ONE private (secret) GitHub Gist file (~5–20 KB).\n" +
+                    "It works over 4G/5G mobile data, hotspot, and Wi-Fi — no home Wi-Fi or servers needed!\n\n" +
+                    "Setup (once, ~1 minute):\n" +
+                    "1. Open github.com/settings/tokens?type=beta (or Classic tokens) and create a token with ONLY the 'gist' permission.\n" +
+                    "2. Paste that token in Android KuroShield → tap 'Create Gist'.\n" +
+                    "3. Optionally enter a secret Encryption Passphrase (AES-256-GCM so even GitHub only sees scrambled data).\n" +
+                    "4. On Windows KuroShield → click the Sync (⇄) button, paste the SAME token, Gist ID, and passphrase, then click Save!\n\n" +
+                    "What syncs: open public tabs, active page, manga library progress, bookmarks & scroll positions.\n" +
+                    "Never synced: Private tabs, cookies/logins, or local CBZ/CBR/PDF files."
+            )
+            .setPositiveButton("Got It") { _, _ -> showSyncDialog() }
+            .show()
     }
 
     // ---- Helpers ----
@@ -2117,14 +2353,21 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         imm.hideSoftInputFromWindow(v.windowToken, 0)
     }
 
+    override fun onResume() {
+        super.onResume()
+        app.syncEngine.startPolling()
+    }
+
     override fun onPause() {
         super.onPause()
+        app.syncEngine.stopPolling()
         stopBrowserAutoScroll()
         tabManager.saveAllScrollPositions()
         store.saveSettings()
     }
 
     override fun onDestroy() {
+        app.syncEngine.stopPolling()
         stopBrowserAutoScroll()
         tabManager.destroyAll()
         super.onDestroy()

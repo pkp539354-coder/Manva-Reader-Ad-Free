@@ -1,15 +1,15 @@
 {
   "name": "kuroshield-windows",
   "productName": "KuroShield",
-  "version": "1.5.0",
-  "description": "Manva Reader Ad-Free for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features (middle-mouse magnifying glass, image adjustments, double-page spread, local CBZ/ZIP reader, zero-UI fullscreen, auto-scroll).",
+  "version": "1.7.0",
+  "description": "Manva Reader Ad-Free for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features and encrypted Android↔PC live tab sync.",
   "main": "src/main/main.js",
   "author": "KuroShield",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win nsis portable --x64",
-    "check": "node --check src/main/store.js && node --check src/main/adblock.js && node --check src/main/comicArchive.js && node --check src/main/main.js && node --check src/preload/ui-preload.js && node --check src/preload/page-preload.js && node --check src/renderer/app.js"
+    "check": "node --check src/main/store.js && node --check src/main/adblock.js && node --check src/main/syncEngine.js && node --check src/main/comicArchive.js && node --check src/main/main.js && node --check src/preload/ui-preload.js && node --check src/preload/page-preload.js && node --check src/renderer/app.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16"

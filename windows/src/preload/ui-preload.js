@@ -48,6 +48,13 @@ contextBridge.exposeInMainWorld('kuroUI', {
   clearBrowsingData: () => ipcRenderer.invoke('data:clearBrowsing'),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
 
+  // Encrypted Phone <-> PC Sync (Private GitHub Gist)
+  getSyncState: () => ipcRenderer.invoke('sync:getState'),
+  updateSyncConfig: (patch) => ipcRenderer.invoke('sync:updateConfig', patch),
+  createSyncGist: (token, passphrase) => ipcRenderer.invoke('sync:createGist', { token, passphrase }),
+  syncPushNow: () => ipcRenderer.invoke('sync:pushNow'),
+  syncPullNow: () => ipcRenderer.invoke('sync:pullNow'),
+
   // Window controls
   winMinimize: () => ipcRenderer.invoke('win:minimize'),
   winMaximize: () => ipcRenderer.invoke('win:maximize'),
@@ -62,7 +69,8 @@ contextBridge.exposeInMainWorld('kuroUI', {
       'reader:open',
       'toast',
       'find:result',
-      'corner:reveal'
+      'corner:reveal',
+      'sync:status'
     ];
     channels.forEach(ch => {
       ipcRenderer.on(ch, (_e, payload) => cb(ch, payload));

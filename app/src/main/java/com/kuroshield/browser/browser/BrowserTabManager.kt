@@ -174,6 +174,72 @@ class BrowserTabManager(
         return restored
     }
 
+    /**
+     * Mirrors non-private tabs from the synced device while preserving private tabs
+     * and keeping already-open matching WebViews alive (no needless reload flicker!).
+     */
+    fun applyRemoteTabs(
+        remoteTabs: List<com.kuroshield.browser.sync.RemoteSyncTab>,
+        activeUrl: String
+    ): BrowserTab? {
+        if (remoteTabs.isEmpty()) return currentTab
+        val privateTabs = tabs.filter { it.isPrivate }
+        val existingPublic = tabs.filter { !it.isPrivate && !it.isHome }
+        val pool = existingPublic.toMutableList()
+        val keptIds = mutableSetOf<String>()
+        val nextPublic = mutableListOf<BrowserTab>()
+
+        var targetActive: BrowserTab? = null
+        remoteTabs.forEach { rt ->
+            val matchIdx = pool.indexOfFirst { it.url == rt.url }
+            val tab = if (matchIdx >= 0) {
+                pool.removeAt(matchIdx).apply {
+                    if (rt.title.isNotBlank()) title = rt.title
+                    isMangaTab = isMangaTab || rt.isManga
+                    if (rt.scrollY > 60) scrollY = rt.scrollY
+                }
+            } else {
+                BrowserTab(
+                    url = rt.url,
+                    title = rt.title.ifBlank { store.domainOf(rt.url) },
+                    isPrivate = false,
+                    isMangaTab = rt.isManga,
+                    scrollY = rt.scrollY
+                )
+            }
+            keptIds.add(tab.id)
+            nextPublic.add(tab)
+            if (rt.active || (activeUrl.isNotBlank() && rt.url == activeUrl)) {
+                targetActive = tab
+            }
+        }
+
+        // Destroy WebViews of non-private tabs that were closed on the other device
+        existingPublic.forEach { old ->
+            if (old.id !in keptIds) {
+                destroyWebView(old.id)
+                thumbnails.remove(old.id)
+            }
+        }
+
+        tabs.clear()
+        tabs.addAll(nextPublic)
+        tabs.addAll(privateTabs)
+        store.saveTabs()
+
+        val currentIsPrivate = privateTabs.any { it.id == currentTabId }
+        val resolved = if (currentIsPrivate) {
+            privateTabs.firstOrNull { it.id == currentTabId }
+        } else {
+            targetActive ?: nextPublic.firstOrNull()
+        }
+        if (resolved != null) {
+            currentTabId = resolved.id
+            store.activeTabId = resolved.id
+        }
+        return resolved
+    }
+
     fun getThumbnail(tabId: String): Bitmap? = thumbnails[tabId]
 
     fun getOrCreateWebView(tab: BrowserTab): WebView {
