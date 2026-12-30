@@ -2,27 +2,29 @@
 
 An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup blocking** and a built-in native **Manga / Manhwa / Webtoon Reader**. Everything runs **100% locally on your phone** — no account, no cloud, and no laptop sync.
 
-## Download — Unified Release **v1.5.0** (Android + Windows PC)
+## Download — Unified Release **v1.6.0** (Android + Windows PC)
 
-All downloads live together on the **[v1.5.0 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.5.0)**:
+All downloads live together on the **[v1.6.0 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.6.0)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[KuroShield-v1.5.0.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.5.0/KuroShield-v1.5.0.apk)** | Updates cleanly over v1.0–v1.4 |
-| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.5.0/KuroShield-Windows-Portable.exe)** | No install — just double-click |
-| **Windows PC (Installer)** | **[KuroShield-Windows-1.5.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.5.0/KuroShield-Windows-1.5.0-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.6.0.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.6.0/KuroShield-v1.6.0.apk)** | Updates cleanly over v1.0–v1.5 |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.6.0/KuroShield-Windows-Portable.exe)** | No install — just double-click |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.5.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.6.0/KuroShield-Windows-1.5.0-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.5.0
-- **Fixed Windows `.exe` Crashing:**
-  - Eliminated the `webRequest` IPC storm (debounced UI state updates every `180ms` + O(1) tab lookup instead of serializing 200 history entries hundreds of times per second).
-  - Separated the `1,000` EasyList cosmetic rules into a one-time `page:initCosmetic` message instead of re-sending them on every slider/config change.
-  - Added single-instance lock, `disable-gpu-sandbox`, automatic **GPU safe-mode fallback** (disables hardware acceleration on relaunch if a prior startup crashed), Windows Defender `EPERM`/`EBUSY`-safe debounced file writes, `isDestroyed()` guards, `preload` DOM guards, safe deferred `wc.close()`, and pinned `electron` `33.4.11` with `requestExecutionLevel: "user"`.
-  - Crash logs are automatically written to `%APPDATA%\kuroshield-windows\crash.log` if anything unexpected ever happens.
-- **New Simple Minimalist YACReader-Style Icon** on both Android and Windows (clean open comic-panel emblem on dark `#15151C` background — no anime face, no text).
-- **Keeps v1.4.0's 81,122 Built-In uBlock / EasyList Rules** (`80,000` A–Z domains + `122` URL patterns + `1,000` EasyList cosmetic CSS rules), HTTP `200 OK` blank HTML / 1×1 GIF responses (no ugly `"Web page"` robot error boxes), live `MutationObserver` iframe/banner killer, zero-UI fullscreen with corner reveal, calibrated 3-finger auto-scroll, and all **YACReader Windows** features.
+### What's New in v1.6.0 (Android)
+- **Kuro Reader-Style Local Comic Reader (Android):**
+  - Read downloaded manhwa/manga/comics right inside KuroShield's reader — supports **`.cbz` / `.zip`**, **`.cbr` / `.rar` (RAR4)**, **`.cbt` / `.tar`**, **`.epub`**, **`.pdf`** (zero-copy native `PdfRenderer`), **Image Folders** (natural-sorted!), and **multiple loose images**.
+  - Dedicated **Local** button on Home, **`Local`** tab inside the unified Manga Library, and **Menu → Local Comic Reader**, complete with cover thumbnails, format badges, exact page progress memory, search, and **Open With** file-manager support.
+  - Note: RAR5-compressed `.cbr` files are not supported by pure-Java `junrar` — repack as `.cbz`/`.zip` if needed.
+- **Unified Library → Official WEBTOON App Handoff (Android):**
+  - Track WEBTOON (`webtoons.com`) series right inside your KuroShield Manga Library (with a green **`WEBTOON APP`** badge).
+  - Tapping a WEBTOON entry opens it directly in the official **WEBTOON** Android app (`com.naver.linewebtoon`) via deep-link Intent — with clean fallback to the in-app browser or Google Play if not installed.
+  - Long-press any item or toggle **Settings → Open WEBTOON Library Items in App** to switch between WEBTOON app and KuroShield browser anytime. Also adds **Menu → Open in WEBTOON App** while browsing `webtoons.com`.
+- Keeps all **v1.5.0** Windows crash fixes, simple YACReader-style icon on both platforms, and **81,122 built-in uBlock/EasyList rules**.
 
 ### How to install on Android
-1. Tap **KuroShield-v1.5.0.apk** above on your phone.
+1. Tap **KuroShield-v1.6.0.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
 3. Open **KuroShield**!
 

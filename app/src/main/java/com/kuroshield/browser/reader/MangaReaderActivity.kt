@@ -254,6 +254,10 @@ class MangaReaderActivity : AppCompatActivity() {
 
         binding.btnReaderBookmark.setOnClickListener {
             val ch = chapter ?: return@setOnClickListener
+            if (!ch.localComicId.isNullOrBlank()) {
+                Toast.makeText(this, "Progress saved in Local Reader shelf!", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             store.upsertMangaProgress(
                 url = ch.sourceUrl,
                 title = ch.mangaTitle,
@@ -393,8 +397,18 @@ class MangaReaderActivity : AppCompatActivity() {
         updateProgressUi()
         prefetchAround(index)
 
-        // Save exact page locally for tracked manga
+        // Save exact page locally for tracked manga OR local comic files
         val ch = chapter ?: return
+        if (!ch.localComicId.isNullOrBlank()) {
+            val lc = store.localComics.firstOrNull { it.id == ch.localComicId }
+            if (lc != null) {
+                lc.lastPageIndex = index
+                lc.pageCount = ch.imageUrls.size
+                lc.lastReadAt = System.currentTimeMillis()
+                store.saveLocalComics()
+            }
+            return
+        }
         val tracked = store.library.firstOrNull { it.lastReadUrl == ch.sourceUrl || it.sourceUrl == ch.sourceUrl }
         if (tracked != null) {
             tracked.lastPageIndex = index
@@ -595,10 +609,14 @@ class MangaReaderActivity : AppCompatActivity() {
         swTap.setOnCheckedChangeListener { _, checked -> store.settings.tapZonesEnabled = checked; store.saveSettings() }
 
         view.findViewById<View>(R.id.btnOpenInBrowser).setOnClickListener {
-            val url = chapter?.sourceUrl
+            val ch = chapter
             dialog.dismiss()
-            if (!url.isNullOrBlank()) {
-                ReaderSession.onNavigateInBrowser?.invoke(url)
+            if (ch == null || !ch.localComicId.isNullOrBlank() || ch.isOffline) {
+                Toast.makeText(this, "This is a local/offline file", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (ch.sourceUrl.isNotBlank()) {
+                ReaderSession.onNavigateInBrowser?.invoke(ch.sourceUrl)
                 finish()
             }
         }

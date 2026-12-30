@@ -27,6 +27,7 @@ class LocalStore(private val context: Context) {
     private val customDomainsFile = File(dir, "custom_blocked_domains.json")
     private val customAllowDomainsFile = File(dir, "custom_allowed_domains.json")
     private val offlineFile = File(dir, "offline_chapters.json")
+    private val localComicsFile = File(dir, "local_comics.json")
 
     var settings: GlobalSettings = loadSettings()
         private set
@@ -40,6 +41,7 @@ class LocalStore(private val context: Context) {
     val customBlockedDomains: MutableSet<String> = loadStringSet(customDomainsFile)
     val customAllowedDomains: MutableSet<String> = loadStringSet(customAllowDomainsFile)
     val offlineChapters: MutableList<OfflineChapter> = loadOfflineChapters()
+    val localComics: MutableList<LocalComic> = loadLocalComics()
 
     var activeTabId: String?
         get() = context.getSharedPreferences("kuro_prefs", Context.MODE_PRIVATE)
@@ -119,6 +121,7 @@ class LocalStore(private val context: Context) {
             put("browserInvertColors", s.browserInvertColors)
             put("showChapterProgressBar", s.showChapterProgressBar)
             put("hideButtonsCompletelyInFullscreen", s.hideButtonsCompletelyInFullscreen)
+            put("openWebtoonInApp", s.openWebtoonInApp)
             put("manhwaCatalogVersion", s.manhwaCatalogVersion)
             put("scrollSpeedCalibratedV2", s.scrollSpeedCalibratedV2)
             put("totalAdsBlocked", s.totalAdsBlocked)
@@ -172,6 +175,7 @@ class LocalStore(private val context: Context) {
                 browserInvertColors = o.optBoolean("browserInvertColors", false),
                 showChapterProgressBar = o.optBoolean("showChapterProgressBar", false),
                 hideButtonsCompletelyInFullscreen = o.optBoolean("hideButtonsCompletelyInFullscreen", true),
+                openWebtoonInApp = o.optBoolean("openWebtoonInApp", true),
                 manhwaCatalogVersion = o.optInt("manhwaCatalogVersion", 0),
                 scrollSpeedCalibratedV2 = o.optBoolean("scrollSpeedCalibratedV2", false),
                 totalAdsBlocked = o.optLong("totalAdsBlocked", 0L),
@@ -726,6 +730,63 @@ class LocalStore(private val context: Context) {
             File(chapter.folderPath).deleteRecursively()
         } catch (_: Exception) {}
         saveOfflineChapters()
+    }
+
+    // ---- Local Comics (Kuro Reader shelf) ----
+    fun saveLocalComics() {
+        val arr = JSONArray()
+        localComics.forEach { c ->
+            val uris = JSONArray()
+            c.imageUris.forEach { uris.put(it) }
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("title", c.title)
+                put("uriString", c.uriString)
+                put("format", c.format)
+                put("pageCount", c.pageCount)
+                put("lastPageIndex", c.lastPageIndex)
+                put("coverPath", c.coverPath)
+                put("sizeBytes", c.sizeBytes)
+                put("isFolder", c.isFolder)
+                put("imageUris", uris)
+                put("lastReadAt", c.lastReadAt)
+                put("addedAt", c.addedAt)
+            })
+        }
+        writeAtomic(localComicsFile, arr.toString())
+    }
+
+    private fun loadLocalComics(): MutableList<LocalComic> {
+        val list = mutableListOf<LocalComic>()
+        val raw = readTextOrNull(localComicsFile) ?: return list
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val uris = mutableListOf<String>()
+                val uArr = o.optJSONArray("imageUris")
+                if (uArr != null) {
+                    for (j in 0 until uArr.length()) uris.add(uArr.getString(j))
+                }
+                list.add(
+                    LocalComic(
+                        id = o.optString("id"),
+                        title = o.optString("title", "Local Comic"),
+                        uriString = o.optString("uriString"),
+                        format = o.optString("format", "CBZ"),
+                        pageCount = o.optInt("pageCount", 0),
+                        lastPageIndex = o.optInt("lastPageIndex", 0),
+                        coverPath = o.optString("coverPath"),
+                        sizeBytes = o.optLong("sizeBytes", 0L),
+                        isFolder = o.optBoolean("isFolder", false),
+                        imageUris = uris,
+                        lastReadAt = o.optLong("lastReadAt", System.currentTimeMillis()),
+                        addedAt = o.optLong("addedAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        return list
     }
 
     fun clearAllHistory() {

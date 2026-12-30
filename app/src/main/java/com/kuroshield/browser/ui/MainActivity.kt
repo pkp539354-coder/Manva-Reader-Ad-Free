@@ -34,6 +34,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -56,6 +57,7 @@ import com.kuroshield.browser.data.Bookmark
 import com.kuroshield.browser.data.BrowserTab
 import com.kuroshield.browser.data.ExtractedChapter
 import com.kuroshield.browser.data.HistoryEntry
+import com.kuroshield.browser.data.LocalComic
 import com.kuroshield.browser.data.MangaItem
 import com.kuroshield.browser.data.MangaPageDetection
 import com.kuroshield.browser.data.OfflineChapter
@@ -152,6 +154,57 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
     private lateinit var speedDialAdapter: SpeedDialAdapter
     private lateinit var continueAdapter: ContinueAdapter
     private lateinit var suggestionAdapter: SimpleRowAdapter
+    private var localShelfRefreshCallback: (() -> Unit)? = null
+
+    private val pickLocalComicFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) openLocalComicUri(uri)
+    }
+
+    private val pickLocalComicFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "Scanning comic folder...", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val res = app.localComicEngine.importFolder(uri)
+                localShelfRefreshCallback?.invoke()
+                if (res.chapter != null) {
+                    ReaderSession.currentChapter = res.chapter
+                    startActivity(Intent(this@MainActivity, MangaReaderActivity::class.java))
+                } else {
+                    Toast.makeText(this@MainActivity, res.error ?: "Could not open folder", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private val pickLocalComicImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            Toast.makeText(this, "Importing ${uris.size} images...", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val res = app.localComicEngine.importMultipleImages(uris)
+                localShelfRefreshCallback?.invoke()
+                if (res.chapter != null) {
+                    ReaderSession.currentChapter = res.chapter
+                    startActivity(Intent(this@MainActivity, MangaReaderActivity::class.java))
+                } else {
+                    Toast.makeText(this@MainActivity, res.error ?: "Could not open images", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun openLocalComicUri(uri: Uri) {
+        Toast.makeText(this, "Opening local comic...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val res = app.localComicEngine.importAndPrepareUri(uri, persistPermission = true)
+            localShelfRefreshCallback?.invoke()
+            if (res.chapter != null) {
+                ReaderSession.currentChapter = res.chapter
+                startActivity(Intent(this@MainActivity, MangaReaderActivity::class.java))
+            } else {
+                Toast.makeText(this@MainActivity, res.error ?: "Could not open file", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,6 +243,13 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = intent.data
+            if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
+                openLocalComicUri(uri)
+                return
+            }
+        }
         val data = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString
             Intent.ACTION_SEND -> {
@@ -563,6 +623,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         home.homeSearchCard.setOnClickListener { enterUrlEditMode() }
         home.btnSeeAllLibrary.setOnClickListener { showLibrarySheet() }
         home.homeBtnHistory.setOnClickListener { showHistorySheet() }
+        home.homeBtnLocalReader.setOnClickListener { showLocalReaderSheet() }
         home.homeBtnDownloads.setOnClickListener { showOfflineDownloadsSheet() }
         home.homeBtnPrivate.setOnClickListener {
             val t = tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true, switchTo = true)
@@ -591,10 +652,18 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
 
         continueAdapter = ContinueAdapter { item ->
             val targetUrl = item.lastReadUrl.ifBlank { item.sourceUrl }
-            val tab = tabManager.createTab(targetUrl, isPrivate = false, switchTo = true)
-            tab.isMangaTab = true
-            displayTab(tab)
-            Toast.makeText(this, "Resuming ${item.title}", Toast.LENGTH_SHORT).show()
+            if (store.settings.openWebtoonInApp && WebtoonAppHelper.isWebtoonUrl(targetUrl)) {
+                WebtoonAppHelper.openInWebtoonApp(this, targetUrl) { fallbackUrl ->
+                    val tab = tabManager.createTab(fallbackUrl, isPrivate = false, switchTo = true)
+                    tab.isMangaTab = true
+                    displayTab(tab)
+                }
+            } else {
+                val tab = tabManager.createTab(targetUrl, isPrivate = false, switchTo = true)
+                tab.isMangaTab = true
+                displayTab(tab)
+                Toast.makeText(this, "Resuming ${item.title}", Toast.LENGTH_SHORT).show()
+            }
         }
         home.rvContinueReading.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         home.rvContinueReading.adapter = continueAdapter
@@ -1369,6 +1438,12 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         addMenuRow(R.drawable.ic_plus, "New Tab") { displayTab(tabManager.createTab(BrowserTab.HOME_URL)) }
         addMenuRow(R.drawable.ic_incognito, "New Private Tab", R.color.accent_private) { displayTab(tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true)) }
         addMenuRow(R.drawable.ic_book, "Manga Library", R.color.accent_manga) { showLibrarySheet() }
+        addMenuRow(R.drawable.ic_book, "Local Comic Reader (CBZ/CBR/PDF/Folder)", R.color.accent_manga) { showLocalReaderSheet() }
+        if (WebtoonAppHelper.isWebtoonUrl(tab.url)) {
+            addMenuRow(R.drawable.ic_share, "Open in WEBTOON App", R.color.accent_green) {
+                WebtoonAppHelper.openInWebtoonApp(this, tab.url) { loadUrlInCurrentTab(it) }
+            }
+        }
         addMenuRow(R.drawable.ic_download, "Offline Chapters") { showOfflineDownloadsSheet() }
         addMenuRow(R.drawable.ic_history, "History") { showHistorySheet() }
         addMenuRow(R.drawable.ic_bookmark, "Bookmarks") { showBookmarksSheet() }
@@ -1391,7 +1466,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         dialog.show()
     }
 
-    // ---- Manga Library Sheet ----
+    // ---- Manga Library Sheet (Unified Online + WEBTOON App + Local Reader) ----
     private fun showLibrarySheet() {
         val dialog = BottomSheetDialog(this)
         val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
@@ -1424,13 +1499,17 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             adapter.submit(list)
             tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-            tvEmpty.text = "No manga saved yet.\nTap Reader or 'Track' on any manga page!"
+            tvEmpty.text = "No manga saved yet.\nTap Reader or 'Track' on any manga page — or tap Local Files for CBZ/CBR/PDF!"
         }
 
         fun buildChips() {
             chipRow.removeAllViews()
             val specs = listOf<Pair<String, () -> Unit>>(
                 "All" to { filterStatus = null; onlyFav = false },
+                "Local (${store.localComics.size})" to {
+                    dialog.dismiss()
+                    showLocalReaderSheet()
+                },
                 "Reading" to { filterStatus = ReadingStatus.READING; onlyFav = false },
                 "Plan" to { filterStatus = ReadingStatus.PLAN_TO_READ; onlyFav = false },
                 "Done" to { filterStatus = ReadingStatus.COMPLETED; onlyFav = false },
@@ -1454,21 +1533,31 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     ).apply { marginEnd = 14 }
                     setOnClickListener {
                         onClick()
-                        buildChips()
-                        refresh()
+                        if (!label.startsWith("Local")) {
+                            buildChips()
+                            refresh()
+                        }
                     }
                 }
                 chipRow.addView(tv)
             }
         }
 
+        fun openInBrowser(url: String) {
+            val tab = tabManager.createTab(url, isPrivate = false, switchTo = true)
+            tab.isMangaTab = true
+            displayTab(tab)
+        }
+
         adapter = MangaLibraryAdapter(
             onClick = { item ->
                 dialog.dismiss()
                 val url = item.lastReadUrl.ifBlank { item.sourceUrl }
-                val tab = tabManager.createTab(url, isPrivate = false, switchTo = true)
-                tab.isMangaTab = true
-                displayTab(tab)
+                if (store.settings.openWebtoonInApp && WebtoonAppHelper.isWebtoonUrl(url)) {
+                    WebtoonAppHelper.openInWebtoonApp(this, url) { openInBrowser(it) }
+                } else {
+                    openInBrowser(url)
+                }
             },
             onFavToggle = { item ->
                 item.isFavorite = !item.isFavorite
@@ -1482,13 +1571,42 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 refreshHomeDashboard()
             },
             onLongClick = { item ->
-                val statuses = ReadingStatus.values()
+                val url = item.lastReadUrl.ifBlank { item.sourceUrl }
+                val isWt = WebtoonAppHelper.isWebtoonUrl(url)
+                val opts = mutableListOf<String>()
+                if (isWt) opts.add("Open in WEBTOON App")
+                opts.add("Open in KuroShield Browser")
+                opts.add("Change Reading Status")
+                opts.add("Remove from Library")
                 AlertDialog.Builder(this)
-                    .setTitle("${item.title} — Status")
-                    .setItems(statuses.map { it.label }.toTypedArray()) { _, i ->
-                        item.status = statuses[i]
-                        store.saveLibrary()
-                        refresh()
+                    .setTitle(item.title)
+                    .setItems(opts.toTypedArray()) { _, idx ->
+                        when (opts[idx]) {
+                            "Open in WEBTOON App" -> {
+                                dialog.dismiss()
+                                WebtoonAppHelper.openInWebtoonApp(this, url) { openInBrowser(it) }
+                            }
+                            "Open in KuroShield Browser" -> {
+                                dialog.dismiss()
+                                openInBrowser(url)
+                            }
+                            "Change Reading Status" -> {
+                                val statuses = ReadingStatus.values()
+                                AlertDialog.Builder(this)
+                                    .setTitle("${item.title} — Status")
+                                    .setItems(statuses.map { it.label }.toTypedArray()) { _, i ->
+                                        item.status = statuses[i]
+                                        store.saveLibrary()
+                                        refresh()
+                                    }.show()
+                            }
+                            "Remove from Library" -> {
+                                store.library.remove(item)
+                                store.saveLibrary()
+                                refresh()
+                                refreshHomeDashboard()
+                            }
+                        }
                     }.show()
             }
         )
@@ -1511,12 +1629,128 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             if (cur != null && !cur.isHome) {
                 store.upsertMangaProgress(cur.url, cur.title, cur.lastChapterLabel.ifBlank { cur.title })
                 refresh()
-                Toast.makeText(this, "Added current page to Library!", Toast.LENGTH_SHORT).show()
+                val note = if (WebtoonAppHelper.isWebtoonUrl(cur.url) && store.settings.openWebtoonInApp) {
+                    "Added! Tapping it opens in WEBTOON app."
+                } else {
+                    "Added current page to Library!"
+                }
+                Toast.makeText(this, note, Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Open a manga website first to track it", Toast.LENGTH_SHORT).show()
             }
         }
 
+        dialog.show()
+    }
+
+    // ---- Kuro Reader-Style Local Comic Shelf (Android) ----
+    private fun promptImportLocalComic() {
+        val options = arrayOf(
+            "Open Comic File (CBZ / ZIP / CBR / CBT / EPUB / PDF)",
+            "Open Image Folder (Natural-Sorted)",
+            "Select Multiple Images"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Import Local Manhwa / Manga")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> pickLocalComicFile.launch(arrayOf("*/*"))
+                    1 -> pickLocalComicFolder.launch(null)
+                    2 -> pickLocalComicImages.launch(arrayOf("image/*"))
+                }
+            }
+            .show()
+    }
+
+    private fun showLocalReaderSheet() {
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
+        dialog.setContentView(v)
+
+        v.findViewById<TextView>(R.id.tvModalTitle).text = "Local Reader"
+        val btnImport = v.findViewById<TextView>(R.id.btnModalAction)
+        btnImport.visibility = View.VISIBLE
+        btnImport.text = "+ Import"
+        val etSearch = v.findViewById<EditText>(R.id.etModalSearch)
+        etSearch.visibility = View.VISIBLE
+        etSearch.hint = "Search CBZ, CBR, CBT, EPUB, PDF, folders..."
+        val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
+        val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
+
+        var q = ""
+        lateinit var adapter: LocalComicAdapter
+        fun refresh() {
+            val list = store.localComics.filter {
+                q.isBlank() || it.title.contains(q, true) || it.format.contains(q, true)
+            }.sortedByDescending { it.lastReadAt }
+            adapter.submit(list)
+            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+            tvEmpty.text = "No local comics yet.\nTap '+ Import' to open CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, or an image folder!\n\nYou can also tap any comic file in your File Manager and choose KuroShield."
+        }
+        localShelfRefreshCallback = { runOnUiThread { refresh() } }
+        dialog.setOnDismissListener { localShelfRefreshCallback = null }
+
+        fun openEntry(comic: LocalComic, fromStart: Boolean) {
+            dialog.dismiss()
+            Toast.makeText(this, "Loading ${comic.title}...", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val res = app.localComicEngine.openComic(comic, startFromBeginning = fromStart)
+                if (res.chapter != null) {
+                    ReaderSession.currentChapter = res.chapter
+                    startActivity(Intent(this@MainActivity, MangaReaderActivity::class.java))
+                } else {
+                    Toast.makeText(this@MainActivity, res.error ?: "Could not open comic", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        adapter = LocalComicAdapter(
+            onClick = { comic -> openEntry(comic, fromStart = false) },
+            onDelete = { comic ->
+                AlertDialog.Builder(this)
+                    .setTitle("Remove from Shelf?")
+                    .setMessage("Remove \"${comic.title}\" from KuroShield Local Reader? (Your original file won't be deleted unless it was imported from a temporary Open-With link.)")
+                    .setPositiveButton("Remove") { _, _ ->
+                        app.localComicEngine.deleteComic(comic)
+                        refresh()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            },
+            onLongClick = { comic ->
+                AlertDialog.Builder(this)
+                    .setTitle("${comic.title} (${comic.format})")
+                    .setItems(arrayOf("Resume Reading", "Start from Page 1", "Reset Progress", "Remove from Shelf")) { _, which ->
+                        when (which) {
+                            0 -> openEntry(comic, fromStart = false)
+                            1 -> openEntry(comic, fromStart = true)
+                            2 -> {
+                                comic.lastPageIndex = 0
+                                store.saveLocalComics()
+                                refresh()
+                            }
+                            3 -> {
+                                app.localComicEngine.deleteComic(comic)
+                                refresh()
+                            }
+                        }
+                    }.show()
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.adapter = adapter
+        refresh()
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                q = s?.toString().orEmpty()
+                refresh()
+            }
+        })
+        btnImport.setOnClickListener { promptImportLocalComic() }
         dialog.show()
     }
 
@@ -1765,10 +1999,11 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             "Bottom Chapter Progress Bar: ${if (store.settings.showChapterProgressBar) "ON" else "OFF"}",
             "Hide ALL Buttons in Fullscreen: ${if (store.settings.hideButtonsCompletelyInFullscreen) "ON" else "OFF"}",
             "Eager Panel Preload (Fewer Gaps): ${if (store.settings.eagerPreloadImages) "ON" else "OFF"}",
+            "Open WEBTOON Library Items in App: ${if (store.settings.openWebtoonInApp) "ON" else "OFF"}",
             "Restore Open Tabs on Restart: ${if (store.settings.restoreTabsOnStart) "ON" else "OFF"}",
             "Clear Browsing History & Cookies",
             "Clear Manga Image Cache",
-            "About KuroShield v1.5 (uBlock/EasyList Built-In)"
+            "About KuroShield v1.6 (Local Reader + WEBTOON App)"
         )
         val sessionMins = ((System.currentTimeMillis() - sessionStartMs) / 60_000L).toInt()
         AlertDialog.Builder(this)
@@ -1813,23 +2048,32 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Eager Panel Preload: ${if (store.settings.eagerPreloadImages) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
                     9 -> {
+                        store.settings.openWebtoonInApp = !store.settings.openWebtoonInApp
+                        store.saveSettings()
+                        Toast.makeText(
+                            this,
+                            if (store.settings.openWebtoonInApp) "WEBTOON library items open in WEBTOON app" else "WEBTOON library items open in KuroShield browser",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    10 -> {
                         store.settings.restoreTabsOnStart = !store.settings.restoreTabsOnStart
                         store.saveSettings()
                     }
-                    10 -> {
+                    11 -> {
                         store.clearAllHistory()
                         store.clearAllScrollPositions()
                         CookieManager.getInstance().removeAllCookies(null)
                         WebStorage.getInstance().deleteAllData()
                         Toast.makeText(this, "Cleared local browsing data", Toast.LENGTH_SHORT).show()
                     }
-                    11 -> {
+                    12 -> {
                         app.imageLoader.clearDiskCache()
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
-                    12 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.5.0")
-                        .setMessage("Zero-UI fullscreen manga browser with Brave-style ad, tracker & popup blocking.\n\n• Tap the bottom-right or top-right corner in fullscreen to show buttons\n• 3-finger tap anywhere to toggle smooth auto-scroll\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no sync).")
+                    13 -> AlertDialog.Builder(this)
+                        .setTitle("KuroShield v1.6.0")
+                        .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, and WEBTOON App handoff.\n\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Tap right corner in fullscreen for controls • 3-finger tap for auto-scroll\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no sync).")
                         .setPositiveButton("OK", null)
                         .show()
                 }
@@ -2054,11 +2298,15 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         override fun getItemCount() = items.size
         override fun onBindViewHolder(holder: VH, position: Int) {
             val m = items[position]
+            val url = m.lastReadUrl.ifBlank { m.sourceUrl }
+            val isWebtoon = WebtoonAppHelper.isWebtoonUrl(url)
             holder.title.text = m.title
             val pg = if (m.totalPages > 0) " • Page ${m.lastPageIndex + 1}/${m.totalPages}" else ""
             holder.chapter.text = (m.lastChapterTitle.ifBlank { "Last read" }) + pg
+            holder.chapter.setTextColor(getColor(if (isWebtoon && store.settings.openWebtoonInApp) R.color.accent_green else R.color.accent_manga))
             val date = SimpleDateFormat("MMM d", Locale.US).format(Date(m.lastReadTime))
-            holder.meta.text = "${m.status.label} • ${store.domainOf(m.sourceUrl)} • $date"
+            val sourceLabel = if (isWebtoon && store.settings.openWebtoonInApp) "WEBTOON APP" else store.domainOf(m.sourceUrl)
+            holder.meta.text = "${m.status.label} • $sourceLabel • $date"
             holder.fav.setColorFilter(getColor(if (m.isFavorite) R.color.accent_danger else R.color.text_muted))
             holder.cover.setImageDrawable(null)
             holder.cover.tag = m.coverUrl
@@ -2072,6 +2320,52 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             holder.itemView.setOnLongClickListener { onLongClick(m); true }
             holder.fav.setOnClickListener { onFavToggle(m) }
             holder.del.setOnClickListener { onDelete(m) }
+        }
+    }
+
+    private inner class LocalComicAdapter(
+        private val onClick: (LocalComic) -> Unit,
+        private val onDelete: (LocalComic) -> Unit,
+        private val onLongClick: (LocalComic) -> Unit
+    ) : RecyclerView.Adapter<LocalComicAdapter.VH>() {
+        private var items: List<LocalComic> = emptyList()
+        fun submit(list: List<LocalComic>) { items = list; notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val cover: ImageView = v.findViewById(R.id.ivMangaCover)
+            val title: TextView = v.findViewById(R.id.tvMangaTitle)
+            val chapter: TextView = v.findViewById(R.id.tvMangaChapter)
+            val meta: TextView = v.findViewById(R.id.tvMangaMeta)
+            val fav: ImageButton = v.findViewById(R.id.btnMangaFav)
+            val del: ImageButton = v.findViewById(R.id.btnMangaDelete)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_manga_row, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val c = items[position]
+            holder.title.text = c.title
+            holder.chapter.setTextColor(getColor(R.color.accent_manga))
+            holder.chapter.text = if (c.pageCount > 0) {
+                "${c.format} • Page ${c.lastPageIndex + 1}/${c.pageCount}"
+            } else {
+                "${c.format} • Ready to read"
+            }
+            val mb = if (c.sizeBytes > 0L) String.format(Locale.US, " • %.1f MB", c.sizeBytes / (1024.0 * 1024.0)) else ""
+            val date = SimpleDateFormat("MMM d", Locale.US).format(Date(c.lastReadAt))
+            holder.meta.text = "Local$mb • $date"
+            holder.fav.visibility = View.GONE
+            holder.cover.setImageDrawable(null)
+            holder.cover.tag = c.coverPath
+            if (c.coverPath.isNotBlank()) {
+                lifecycleScope.launch {
+                    val bmp = app.imageLoader.loadBitmap(c.coverPath, maxWidth = 220, maxHeight = 320)
+                    if (holder.cover.tag == c.coverPath && bmp != null) holder.cover.setImageBitmap(bmp)
+                }
+            }
+            holder.itemView.setOnClickListener { onClick(c) }
+            holder.itemView.setOnLongClickListener { onLongClick(c); true }
+            holder.del.setOnClickListener { onDelete(c) }
         }
     }
 

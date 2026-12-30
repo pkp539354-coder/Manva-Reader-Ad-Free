@@ -133,6 +133,21 @@ data class OfflineChapter(
     val savedAt: Long = System.currentTimeMillis()
 )
 
+data class LocalComic(
+    val id: String = UUID.randomUUID().toString(),
+    var title: String,
+    val uriString: String,
+    val format: String, // CBZ, ZIP, CBR, CBT, TAR, EPUB, PDF, FOLDER, IMAGES
+    var pageCount: Int = 0,
+    var lastPageIndex: Int = 0,
+    var coverPath: String = "",
+    var sizeBytes: Long = 0L,
+    val isFolder: Boolean = false,
+    val imageUris: MutableList<String> = mutableListOf(),
+    var lastReadAt: Long = System.currentTimeMillis(),
+    val addedAt: Long = System.currentTimeMillis()
+)
+
 data class GlobalSettings(
     var searchEngine: SearchEngine = SearchEngine.BRAVE,
     var globalShieldsEnabled: Boolean = true,
@@ -166,6 +181,7 @@ data class GlobalSettings(
     var browserInvertColors: Boolean = false,
     var showChapterProgressBar: Boolean = false, // hidden in pure fullscreen by default!
     var hideButtonsCompletelyInFullscreen: Boolean = true,
+    var openWebtoonInApp: Boolean = true, // Launch WEBTOON library items in official WEBTOON app
     var manhwaCatalogVersion: Int = 0,
     var scrollSpeedCalibratedV2: Boolean = false,
     var totalAdsBlocked: Long = 0L,
@@ -192,6 +208,7 @@ data class ExtractedChapter(
     val userAgent: String = "",
     val isOffline: Boolean = false,
     val offlineChapterId: String? = null,
+    val localComicId: String? = null,
     val startPageIndex: Int = 0
 )
 

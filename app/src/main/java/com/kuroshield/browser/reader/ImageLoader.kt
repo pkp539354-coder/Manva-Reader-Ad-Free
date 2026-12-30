@@ -43,7 +43,23 @@ class ImageLoader(private val context: Context) {
         val key = "$urlOrPath|$maxWidth"
         memCache.get(key)?.let { if (!it.isRecycled) return@withContext it }
 
-        // Local file (offline chapter)
+        // On-demand local PDF page via Android PdfRenderer (zero disk extraction!)
+        if (urlOrPath.startsWith("kuro-pdf://")) {
+            val bmp = com.kuroshield.browser.KuroApplication.instance.localComicEngine
+                .renderPdfPageByKey(urlOrPath, maxWidth, maxHeight) ?: return@withContext null
+            memCache.put(key, bmp)
+            return@withContext bmp
+        }
+
+        // Android SAF content:// URI (local image folder / multi-image import)
+        if (urlOrPath.startsWith("content://")) {
+            val bmp = decodeSampledFromUri(android.net.Uri.parse(urlOrPath), maxWidth, maxHeight)
+                ?: return@withContext null
+            memCache.put(key, bmp)
+            return@withContext bmp
+        }
+
+        // Local file (offline chapter or extracted archive page)
         if (urlOrPath.startsWith("/") || urlOrPath.startsWith("file://")) {
             val path = urlOrPath.removePrefix("file://")
             val f = File(path)
@@ -73,7 +89,12 @@ class ImageLoader(private val context: Context) {
         cookie: String = "",
         userAgent: String = ""
     ) = withContext(Dispatchers.IO) {
-        if (urlOrPath.isBlank() || urlOrPath.startsWith("/") || urlOrPath.startsWith("file://")) return@withContext
+        if (urlOrPath.isBlank() ||
+            urlOrPath.startsWith("/") ||
+            urlOrPath.startsWith("file://") ||
+            urlOrPath.startsWith("content://") ||
+            urlOrPath.startsWith("kuro-pdf://")
+        ) return@withContext
         val cacheFile = File(diskDir, md5(urlOrPath))
         if (!cacheFile.exists() || cacheFile.length() < 200L) {
             downloadToFile(urlOrPath, cacheFile, referer, cookie, userAgent)
@@ -126,6 +147,42 @@ class ImageLoader(private val context: Context) {
             false
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun decodeSampledFromUri(uri: android.net.Uri, maxWidth: Int, maxHeight: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > maxWidth || bounds.outHeight / sample > maxHeight) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+        } catch (_: OutOfMemoryError) {
+            memCache.evictAll()
+            try {
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = 4
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+            } catch (_: Exception) {
+                null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

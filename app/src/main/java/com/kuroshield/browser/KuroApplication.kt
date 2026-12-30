@@ -16,6 +16,8 @@ class KuroApplication : Application() {
         private set
     lateinit var offlineDownloader: OfflineDownloader
         private set
+    lateinit var localComicEngine: com.kuroshield.browser.reader.LocalComicEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -25,6 +27,7 @@ class KuroApplication : Application() {
         adBlockEngine.loadSync()
         imageLoader = ImageLoader(this)
         offlineDownloader = OfflineDownloader(this, store)
+        localComicEngine = com.kuroshield.browser.reader.LocalComicEngine(this, store)
     }
 
     companion object {
