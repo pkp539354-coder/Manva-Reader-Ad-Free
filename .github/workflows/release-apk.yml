@@ -1,0 +1,56 @@
+name: Attach Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach APK to (or "all" for v1.0.0 and v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  attach-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Attach APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          attach_for_tag() {
+            local t="$1"
+            local commit_ref="$2"
+            local tmp_apk="/tmp/KuroShield-${t}.apk"
+            if git show "${commit_ref}:releases/KuroShield.apk" > "$tmp_apk" 2>/dev/null; then
+              ls -lh "$tmp_apk"
+              # Ensure release exists
+              if ! gh release view "$t" >/dev/null 2>&1; then
+                gh release create "$t" --title "KuroShield ${t}" --notes "Automated release asset for ${t}."
+              fi
+              cp "$tmp_apk" /tmp/KuroShield.apk
+              gh release upload "$t" /tmp/KuroShield.apk "$tmp_apk" --clobber
+              echo "Uploaded assets for $t"
+            else
+              echo "No releases/KuroShield.apk found at ref $commit_ref for $t"
+            fi
+          }
+
+          if [ "$TAG" = "all" ]; then
+            attach_for_tag "v1.0.0" "5b17706"
+            attach_for_tag "v1.1.0" "HEAD"
+          elif [ "$TAG" = "v1.0.0" ]; then
+            attach_for_tag "v1.0.0" "5b17706"
+          else
+            attach_for_tag "$TAG" "HEAD"
+          fi
