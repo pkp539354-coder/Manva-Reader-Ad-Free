@@ -139,6 +139,8 @@ object WebScripts {
                 '[id^="taboola-"]', '[id^="outbrain_widget"]', '.OUTBRAIN',
                 '.revcontent', '[data-ad-slot]', '[data-adsbygoogle-status]',
                 'div[class*="c-ads"]', 'div[class*="ads-wrap"]', 'div[class*="manga-ad"]',
+                'div[class*="k-ads"]', 'div[class*="code-block"]', 'div[class*="blox"]',
+                'div[class*="ad_pos"]', 'div[class*="banner_slot"]', 'div[id*="asura-ad"]',
                 'a[href*="highperformanceformat"]', 'a[href*="effectivegatecpm"]',
                 'a[href*="profitablegatecpm"]', 'a[href*="exoclick"]'
               ];
@@ -150,7 +152,7 @@ object WebScripts {
                 style.id = '__kuro_cosmetic_css';
                 (document.head || document.documentElement).appendChild(style);
               }
-              style.textContent = all.join(',\n') + ' { display: none !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; pointer-events: none !important; }';
+              style.textContent = all.join(',\n') + ' { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; margin: 0 !important; padding: 0 !important; pointer-events: none !important; }';
 
               // Remove sneaky invisible full-screen click-trap overlays common on manga sites
               try {
@@ -170,6 +172,140 @@ object WebScripts {
             })();
         """.trimIndent()
     }
+
+    /**
+     * Live website manga enhancer:
+     * - Removes giant empty white/black gaps between manhwa/webtoon panels
+     * - Stretches reader images edge-to-edge (100% width) with zero margin
+     * - Hides floating Discord/social/sticky headers/footers while reading
+     */
+    fun webtoonSeamlessFitJs(enabled: Boolean): String = if (enabled) {
+        """
+        (function(){
+          let st = document.getElementById('__kuro_webtoon_fit');
+          if (!st) {
+            st = document.createElement('style');
+            st.id = '__kuro_webtoon_fit';
+            (document.head || document.documentElement).appendChild(st);
+          }
+          st.textContent = `
+            .reading-content img, #readerarea img, .reader-area img,
+            .chapter-content img, .container-chapter-reader img, #vungdoc img,
+            .page-break img, .viewer-list img, #chapter-reader img,
+            .chapter-images img, .manga-reader img, .reader-images img,
+            [class*="reader" i] img, [id*="reader" i] img {
+              display: block !important;
+              width: 100% !important;
+              max-width: 100vw !important;
+              height: auto !important;
+              margin: 0 auto !important;
+              padding: 0 !important;
+              border: 0 !important;
+              vertical-align: top !important;
+            }
+            .reading-content, #readerarea, .reader-area, .chapter-content,
+            .container-chapter-reader, .page-break, #chapter-reader,
+            [class*="reader-content" i] {
+              margin: 0 !important;
+              padding: 0 !important;
+              line-height: 0 !important;
+              font-size: 0 !important;
+              gap: 0 !important;
+              row-gap: 0 !important;
+            }
+            .reading-content p, #readerarea p, .chapter-content p,
+            .page-break {
+              margin: 0 !important;
+              padding: 0 !important;
+              line-height: 0 !important;
+              min-height: 0 !important;
+            }
+            /* Hide empty ad placeholder spacers left behind after blocking */
+            #readerarea > div:empty, .reading-content > div:empty,
+            .chapter-content > div:empty, [class*="ad-space" i],
+            [class*="ad_space" i], [class*="spacer" i],
+            header.sticky, .fixed-bottom, [class*="floating-btn" i],
+            [class*="discord-widget" i], .scrollToTop, #scrollToTop {
+              display: none !important;
+              height: 0 !important;
+              min-height: 0 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+          `;
+        })();
+        """.trimIndent()
+    } else {
+        """
+        (function(){
+          const st = document.getElementById('__kuro_webtoon_fit');
+          if (st) st.remove();
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Night Reading Invert Filter for bright white webtoon backgrounds.
+     */
+    fun invertColorsJs(enabled: Boolean): String = if (enabled) {
+        """
+        (function(){
+          let st = document.getElementById('__kuro_invert_css');
+          if (!st) {
+            st = document.createElement('style');
+            st.id = '__kuro_invert_css';
+            (document.head || document.documentElement).appendChild(st);
+          }
+          st.textContent = 'html { filter: invert(0.92) hue-rotate(180deg) !important; background: #111 !important; }';
+        })();
+        """.trimIndent()
+    } else {
+        """
+        (function(){
+          const st = document.getElementById('__kuro_invert_css');
+          if (st) st.remove();
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Finds Previous and Next chapter links on any manga website for floating quick-jump buttons.
+     */
+    const val DETECT_PREV_NEXT_LINKS = """
+        (function(){
+          try {
+            function absUrl(raw) {
+              if (!raw) return '';
+              try { return new URL(raw, location.href).href; } catch(e) { return ''; }
+            }
+            let prevUrl = '';
+            let nextUrl = '';
+            const links = Array.from(document.querySelectorAll('a[href]'));
+            for (const a of links) {
+              const href = a.getAttribute('href') || '';
+              if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
+              const txt = (a.textContent || '').trim().toLowerCase();
+              const cls = ((a.className || '') + ' ' + (a.id || '') + ' ' + (a.getAttribute('rel') || '') + ' ' + (a.getAttribute('aria-label') || '')).toLowerCase();
+              const abs = absUrl(href);
+              if (!abs || abs === location.href) continue;
+
+              if (!nextUrl && (/^(next|next\s*chapter|next\s*ch\.?|next\s*ep\.?|next\s*[»>→]|[»>→]\s*next)$/.test(txt) ||
+                  /\bnext[-_](page|chap|chapter|btn|episode)\b|\bch-next\b|\bnavi-change-chapter-btn-next\b/.test(cls) ||
+                  a.getAttribute('rel') === 'next')) {
+                nextUrl = abs;
+              }
+              if (!prevUrl && (/^(prev|previous|prev\s*chapter|previous\s*chapter|prev\s*ch\.?|prev\s*ep\.?|[«<←]\s*prev)$/.test(txt) ||
+                  /\bprev[-_](page|chap|chapter|btn|episode)\b|\bch-prev\b|\bnavi-change-chapter-btn-prev\b/.test(cls) ||
+                  a.getAttribute('rel') === 'prev')) {
+                prevUrl = abs;
+              }
+            }
+            return JSON.stringify({ prevUrl: prevUrl, nextUrl: nextUrl });
+          } catch(e) {
+            return JSON.stringify({ prevUrl: '', nextUrl: '' });
+          }
+        })();
+    """
 
     /**
      * Interactive Element Zapper: tap any annoying element/banner to highlight & save CSS selector per domain.

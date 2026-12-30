@@ -6,8 +6,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -54,14 +56,30 @@ class MangaReaderActivity : AppCompatActivity() {
     private var hudVisible: Boolean = true
     private var isAutoScrolling: Boolean = false
     private var hiddenWebView: WebView? = null
+    private var autoScrollPixelAccum = 0f
+    private var lastAutoScrollFrameMs = 0L
+    private var threeFingerActive = false
+    private var threeFingerTriggered = false
+    private var threeFingerDownTime = 0L
+    private var threeFingerStartX = 0f
+    private var threeFingerStartY = 0f
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoScrollRunnable = object : Runnable {
         override fun run() {
             if (!isAutoScrolling) return
-            val speed = store.settings.autoScrollSpeed.coerceIn(1, 15)
+            val speed = store.settings.autoScrollSpeedFloat.coerceIn(0.4f, 8.0f)
             if (currentMode == ReaderMode.WEBTOON) {
-                binding.rvWebtoon.scrollBy(0, speed * 2)
+                val now = android.os.SystemClock.uptimeMillis()
+                val dtSec = if (lastAutoScrollFrameMs == 0L) 0.016f else ((now - lastAutoScrollFrameMs) / 1000f).coerceIn(0.008f, 0.08f)
+                lastAutoScrollFrameMs = now
+                val pxPerSec = speed * 44f * resources.displayMetrics.density / 2.5f
+                autoScrollPixelAccum += pxPerSec * dtSec
+                val wholePx = autoScrollPixelAccum.toInt()
+                if (wholePx >= 1) {
+                    autoScrollPixelAccum -= wholePx
+                    binding.rvWebtoon.scrollBy(0, wholePx)
+                }
                 if (!binding.rvWebtoon.canScrollVertically(1)) {
                     stopAutoScroll()
                 } else {
@@ -69,7 +87,7 @@ class MangaReaderActivity : AppCompatActivity() {
                 }
             } else {
                 // In paged mode, auto-advance every few seconds
-                val delay = (10_000L - speed * 500L).coerceAtLeast(2000L)
+                val delay = (12_000L / speed).toLong().coerceIn(2000L, 18_000L)
                 val total = chapter?.imageUrls?.size ?: 0
                 if (currentPage + 1 < total) {
                     jumpToPage(currentPage + 1)
@@ -79,6 +97,61 @@ class MangaReaderActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (store.settings.tripleFingerAutoScroll) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    threeFingerActive = false
+                    threeFingerTriggered = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (ev.pointerCount == 3 && !threeFingerTriggered) {
+                        threeFingerActive = true
+                        threeFingerDownTime = ev.eventTime
+                        threeFingerStartX = ev.getX(0)
+                        threeFingerStartY = ev.getY(0)
+                    } else if (ev.pointerCount > 3) {
+                        threeFingerActive = false
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (threeFingerActive) {
+                        val dx = kotlin.math.abs(ev.getX(0) - threeFingerStartX)
+                        val dy = kotlin.math.abs(ev.getY(0) - threeFingerStartY)
+                        if (dx > 55f || dy > 55f) threeFingerActive = false
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (threeFingerActive && !threeFingerTriggered && ev.pointerCount == 3 && (ev.eventTime - threeFingerDownTime) <= 550L) {
+                        threeFingerTriggered = true
+                        threeFingerActive = false
+                        binding.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (isAutoScrolling) {
+                            stopAutoScroll()
+                            Toast.makeText(this, "Auto-scroll OFF", Toast.LENGTH_SHORT).show()
+                        } else {
+                            startAutoScroll()
+                            Toast.makeText(this, String.format(java.util.Locale.US, "Auto-scroll ON • %.1fx", store.settings.autoScrollSpeedFloat), Toast.LENGTH_SHORT).show()
+                        }
+                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (threeFingerTriggered) {
+                        threeFingerTriggered = false
+                        threeFingerActive = false
+                        return true
+                    }
+                    threeFingerActive = false
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private lateinit var webtoonAdapter: WebtoonAdapter
@@ -488,13 +561,15 @@ class MangaReaderActivity : AppCompatActivity() {
 
         val sbSpeed = view.findViewById<SeekBar>(R.id.sbAutoSpeed)
         val tvSpeed = view.findViewById<TextView>(R.id.tvSpeedLabel)
-        sbSpeed.progress = (store.settings.autoScrollSpeed - 1).coerceIn(0, 14)
-        tvSpeed.text = "Auto-Scroll Speed: ${store.settings.autoScrollSpeed}x"
+        sbSpeed.max = 28
+        sbSpeed.progress = (((store.settings.autoScrollSpeedFloat - 0.4f) / 0.2f).toInt()).coerceIn(0, 28)
+        tvSpeed.text = String.format(java.util.Locale.US, "Auto-Scroll Speed: %.1fx", store.settings.autoScrollSpeedFloat)
         sbSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                store.settings.autoScrollSpeed = p + 1
-                tvSpeed.text = "Auto-Scroll Speed: ${store.settings.autoScrollSpeed}x"
-                binding.tvReaderScrollSpeed.text = "Auto ${store.settings.autoScrollSpeed}x"
+                val spd = Math.round((0.4f + p * 0.2f) * 10f) / 10f
+                store.settings.autoScrollSpeedFloat = spd
+                tvSpeed.text = String.format(java.util.Locale.US, "Auto-Scroll Speed: %.1fx", spd)
+                binding.tvReaderScrollSpeed.text = String.format(java.util.Locale.US, "Auto %.1fx", spd)
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) { store.saveSettings() }

@@ -106,8 +106,17 @@ class LocalStore(private val context: Context) {
             put("keepScreenOn", s.keepScreenOn)
             put("tapZonesEnabled", s.tapZonesEnabled)
             put("autoScrollSpeed", s.autoScrollSpeed)
+            put("autoScrollSpeedFloat", s.autoScrollSpeedFloat.toDouble())
             put("dimmerAlpha", s.dimmerAlpha.toDouble())
             put("warmthAlpha", s.warmthAlpha.toDouble())
+            put("fullscreenEnabled", s.fullscreenEnabled)
+            put("autoHideBarsOnScroll", s.autoHideBarsOnScroll)
+            put("tripleFingerAutoScroll", s.tripleFingerAutoScroll)
+            put("browserVolumeKeysScroll", s.browserVolumeKeysScroll)
+            put("browserTapZoneScroll", s.browserTapZoneScroll)
+            put("webtoonSeamlessFit", s.webtoonSeamlessFit)
+            put("browserInvertColors", s.browserInvertColors)
+            put("showChapterProgressBar", s.showChapterProgressBar)
             put("totalAdsBlocked", s.totalAdsBlocked)
             put("totalTrackersBlocked", s.totalTrackersBlocked)
             put("totalPopupsBlocked", s.totalPopupsBlocked)
@@ -143,8 +152,17 @@ class LocalStore(private val context: Context) {
                 keepScreenOn = o.optBoolean("keepScreenOn", true),
                 tapZonesEnabled = o.optBoolean("tapZonesEnabled", true),
                 autoScrollSpeed = o.optInt("autoScrollSpeed", 4),
+                autoScrollSpeedFloat = o.optDouble("autoScrollSpeedFloat", 1.2).toFloat(),
                 dimmerAlpha = o.optDouble("dimmerAlpha", 0.0).toFloat(),
                 warmthAlpha = o.optDouble("warmthAlpha", 0.0).toFloat(),
+                fullscreenEnabled = o.optBoolean("fullscreenEnabled", true),
+                autoHideBarsOnScroll = o.optBoolean("autoHideBarsOnScroll", true),
+                tripleFingerAutoScroll = o.optBoolean("tripleFingerAutoScroll", true),
+                browserVolumeKeysScroll = o.optBoolean("browserVolumeKeysScroll", true),
+                browserTapZoneScroll = o.optBoolean("browserTapZoneScroll", false),
+                webtoonSeamlessFit = o.optBoolean("webtoonSeamlessFit", true),
+                browserInvertColors = o.optBoolean("browserInvertColors", false),
+                showChapterProgressBar = o.optBoolean("showChapterProgressBar", true),
                 totalAdsBlocked = o.optLong("totalAdsBlocked", 0L),
                 totalTrackersBlocked = o.optLong("totalTrackersBlocked", 0L),
                 totalPopupsBlocked = o.optLong("totalPopupsBlocked", 0L),

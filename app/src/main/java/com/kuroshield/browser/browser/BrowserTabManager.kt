@@ -39,6 +39,8 @@ interface BrowserCallbacks {
     fun onElementZapped(tab: BrowserTab, selector: String)
     fun onFindResult(activeIndex: Int, total: Int)
     fun onDownloadRequested(url: String, userAgent: String, contentDisposition: String, mimeType: String)
+    fun onPageScroll(tab: BrowserTab, scrollY: Int, oldScrollY: Int, progressPercent: Int)
+    fun onPrevNextDetected(tab: BrowserTab, prevUrl: String, nextUrl: String)
 }
 
 /**
@@ -425,6 +427,14 @@ class BrowserTabManager(
                     )
                 }
 
+                // Inject live manga website enhancements (collapse ad gaps, full-width panels, invert)
+                if (store.settings.webtoonSeamlessFit) {
+                    view.evaluateJavascript(WebScripts.webtoonSeamlessFitJs(true), null)
+                }
+                if (store.settings.browserInvertColors) {
+                    view.evaluateJavascript(WebScripts.invertColorsJs(true), null)
+                }
+
                 // Restore exact local scroll position if returning to this chapter/page!
                 if (store.settings.autoRememberScroll) {
                     val savedY = store.getScrollPosition(url)
@@ -435,11 +445,14 @@ class BrowserTabManager(
                     }
                 }
 
-                // Auto-detect if this page is a manga chapter
+                // Auto-detect if this page is a manga chapter & grab prev/next links
                 if (store.settings.autoDetectManga) {
                     mainHandler.postDelayed({
                         detectMangaOnPage(view, tab)
+                        detectPrevNextLinks(view, tab)
                     }, 900)
+                } else {
+                    mainHandler.postDelayed({ detectPrevNextLinks(view, tab) }, 900)
                 }
 
                 mainHandler.postDelayed({ captureThumbnail(tab.id, view) }, 600)
@@ -558,6 +571,18 @@ class BrowserTabManager(
                     if (!tab.isPrivate) store.saveTabs()
                 }
                 mainHandler.post { callbacks.onMangaDetected(tab, det) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun detectPrevNextLinks(wv: WebView, tab: BrowserTab) {
+        wv.evaluateJavascript(WebScripts.DETECT_PREV_NEXT_LINKS) { raw ->
+            try {
+                val json = unquoteJsJson(raw) ?: return@evaluateJavascript
+                val o = JSONObject(json)
+                val prev = o.optString("prevUrl", "")
+                val next = o.optString("nextUrl", "")
+                mainHandler.post { callbacks.onPrevNextDetected(tab, prev, next) }
             } catch (_: Exception) {}
         }
     }

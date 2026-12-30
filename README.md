@@ -4,13 +4,18 @@ An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup 
 
 ## Download APK
 
-**[Download KuroShield.apk (v1.0.0, 6.0 MB, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/raw/main/releases/KuroShield.apk)**
+**[Download KuroShield.apk (v1.1.0, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/raw/main/releases/KuroShield.apk)**
 
-*(You can also find it inside [`releases/KuroShield.apk`](releases/KuroShield.apk) or on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.0.0) page.)*
+*(You can also find it inside [`releases/KuroShield.apk`](releases/KuroShield.apk) or on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.1.0) page.)*
+
+### What's New in v1.1.0
+- **True Immersive Fullscreen + Auto-Hide Bars:** hides both Android status/navigation bars and slides browser bars away automatically when scrolling down (fixed Android 15 edge-to-edge overlap!)
+- **3-Finger Tap Smooth Auto-Scroller:** tap anywhere with 3 fingers simultaneously (in the browser or Reader Mode) to toggle silky-smooth slow auto-scrolling (`0.4x`–`8.0x`, haptic pulse, auto-fading pill)
+- **Live Website Reading Enhancements:** **Seamless Webtoon Fit** (collapses giant white ad gaps between panels), **Night Invert Colors**, **Volume-Key Smooth Scrolling**, **Jump to Top/Bottom**, razor-thin **bottom reading progress bar**, and floating **Prev / Next Chapter** buttons in fullscreen
 
 ### How to install on your Android phone
 1. Tap the **Download KuroShield.apk** link above on your phone.
-2. Open the downloaded APK file.
+2. Open the downloaded APK file (it will cleanly update over v1.0.0 without losing your saved data!).
 3. If prompted, allow **Install from unknown sources** for your browser/Files app.
 4. Open **KuroShield**!
 
