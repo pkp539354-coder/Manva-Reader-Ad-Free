@@ -2,32 +2,27 @@
 
 An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup blocking** and a built-in native **Manga / Manhwa / Webtoon Reader**. Everything runs **100% locally on your phone** — no account, no cloud, and no laptop sync.
 
-## Download APK
+## Download — Unified Release **v1.3.0** (Android + Windows PC)
 
-**[Download KuroShield-v1.2.0.apk (Latest, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.2.0/KuroShield-v1.2.0.apk)**
+All downloads live together on the **[v1.3.0 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.3.0)**:
 
-*(Also available on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.2.0) page and inside [`releases/KuroShield.apk`](releases/KuroShield.apk).)*
+| Platform | File | Notes |
+| --- | --- | --- |
+| **Android (8.0+)** | **[KuroShield-v1.3.0.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-v1.3.0.apk)** | Updates cleanly over v1.0/v1.1/v1.2 |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-Windows-Portable.exe)** | No install — just double-click |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.3.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.3.0/KuroShield-Windows-1.3.0-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.2.0
-- **Zero-Button Pure Fullscreen:** hides **100%** of floating buttons, pills, and auto-scroll bars in fullscreen — tap the invisible **bottom-right or top-right corner** to reveal all controls anytime! Scrolling back up no longer pops bars over your panels.
-- **Recalibrated Smooth Auto-Scroll:** faster, properly calibrated speed curve (`1.0x` ≈ 120 px/s, default `1.5x`, range `0.4x`–`10.0x`), `postOnAnimation` silky frame pacing, and quick speed presets (`0.8x` / `2.5x`)!
-- **Verified Free Manhwa & Webtoon Hubs on Home Page:** **WEBTOON**, **Toonsutra** (EN/HI/TA/BN+), **Tapas**, **MangaDex**, **Comix**, **ComicK**, **MANGA Plus**, **Manta**, and **EverythingMoe** directory (auto-added for existing users too!)
-- **Aggressive Ad-Gap Collapser + Eager Panel Preloader:** continuous `MutationObserver` removes empty blocked-ad wrappers & tall white gaps, locks horizontal wobble, eagerly loads lazy-loaded panels, plus a one-tap **Fix Blank Gaps (Deep Clean)** button in the Menu!
-- **SPA Chapter Tracking & Session Timer:** `doUpdateVisitedHistory` tracks chapter changes on Next.js sites cleanly, plus a live reading session timer in Settings.
+### What's New in v1.3.0
+- **New Anime / Manhwa Protagonist App Icon** across both **Android** (all launcher mipmaps + adaptive icon + Home hero) and **Windows** (taskbar, Desktop shortcut, `.exe`, and frameless titlebar)!
+- **Unified Release:** Android APK and both Windows `.exe` builds are now published together in the same release.
+- Includes all **v1.2.0** Android upgrades (Zero-Button Fullscreen with invisible corner tap, calibrated 3-finger smooth auto-scroll, ad-gap collapser, verified free Manhwa hubs) and all **YACReader Windows** features (Middle-Mouse Magnifying Glass, live Image Adjustments, Double-Page Spread, local CBZ/ZIP/Folder reader).
 
-### How to install on your Android phone
-1. Tap the **Download KuroShield-v1.2.0.apk** link above on your phone.
-2. Open the downloaded APK file (updates cleanly over v1.0.0 / v1.1.0 without losing your saved data!).
-3. If prompted, allow **Install from unknown sources** for your browser/Files app.
-4. Open **KuroShield**!
+### How to install on Android
+1. Tap **KuroShield-v1.3.0.apk** above on your phone.
+2. Open the downloaded file (allow **Install from unknown sources** if prompted).
+3. Open **KuroShield**!
 
-## Windows PC Download (YACReader Edition)
-
-- **Portable EXE (no install, just double-click):** [KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-Portable.exe)
-- **Windows Setup Installer:** [KuroShield-Windows-1.0.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-1.0.0-Setup.exe)
-- **Release Page:** [windows-v1.0.0](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/windows-v1.0.0)
-
-Built with **YACReader features layered right over ANY live website** (plus local `.cbz` / `.zip` / image folder reading):
+### Windows PC (YACReader Edition) Highlights
 - **Middle Mouse Button Magnifying Glass (Loupe)** — hold/toggle, scroll wheel zooms `1.5×`–`5.0×`, `Shift+M` switches Circle/Rectangle, `[`/`]` resizes, works over both high-res `<img>` and `<canvas>` readers!
 - **Live Image Adjustments (`I`)** — Brightness, Contrast, Saturation, Sepia, Warmth, Extra-Dark Dimmer, Sharpen, Night Invert (`D`), and presets (*Normal / Crisp Ink / Paper Sepia / Night Dark*)
 - **Double-Page Spread, Webtoon, RTL & LTR Reader (`Alt+R`)** + **Local CBZ / ZIP / Folder (`Ctrl+O`)**

@@ -25,6 +25,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font: 13.5
 #tabBar { height: 38px; display: flex; align-items: center; gap: 4px; padding: 0 0 0 10px; background: #121219; }
 #brandPill { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12px; color: var(--text); padding: 0 8px 0 2px; letter-spacing: 0.2px; }
 .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: linear-gradient(135deg, var(--ember), var(--teal)); }
+.brand-img { width: 20px; height: 20px; border-radius: 5px; object-fit: cover; }
 
 #tabList { display: flex; align-items: flex-end; gap: 3px; flex: 1; overflow-x: auto; height: 100%; padding-top: 5px; }
 #tabList::-webkit-scrollbar { height: 0; }

@@ -63,8 +63,6 @@ jobs:
           - **100% Local Only:** No login, no cloud, no sync."
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "KuroShield Windows ${TAG} — YACReader Edition" --notes "$NOTES"
-          else
-            gh release edit "$TAG" --title "KuroShield Windows ${TAG} — YACReader Edition" --notes "$NOTES"
+            gh release create "$TAG" --title "KuroShield ${TAG} — Android & Windows (YACReader Edition)" --notes "$NOTES"
           fi
           gh release upload "$TAG" dist/*.exe --clobber
