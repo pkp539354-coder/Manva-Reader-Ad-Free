@@ -52,7 +52,7 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           NOTES="## KuroShield for Windows PC (YACReader Edition)
           - **KuroShield-Windows-Portable.exe**: No installation needed — just download and double-click!
-          - **KuroShield-Windows-1.0.0-nsis.exe**: Standard Windows installer with Desktop & Start Menu shortcuts.
+          - **KuroShield-Windows-1.0.0-Setup.exe**: Standard Windows installer with Desktop & Start Menu shortcuts.
 
           ### Signature YACReader Features on ANY Live Website
           - **Middle Mouse Button Magnifying Glass (Loupe):** Hold (or toggle) Middle Mouse or press \`M\` for a crisp zoomed loupe (scroll wheel adjusts \`1.5x\`–\`5.0x\`, \`Shift+M\` switches Circle/Rectangle, \`[\`/\`]\` resizes). Works over both high-res \`<img>\` panels and \`<canvas>\` readers!

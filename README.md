@@ -24,7 +24,7 @@ An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup 
 ## Windows PC Download (YACReader Edition)
 
 - **Portable EXE (no install, just double-click):** [KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-Portable.exe)
-- **Windows Setup Installer:** [KuroShield-Windows-1.0.0-nsis.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-1.0.0-nsis.exe)
+- **Windows Setup Installer:** [KuroShield-Windows-1.0.0-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-1.0.0-Setup.exe)
 - **Release Page:** [windows-v1.0.0](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/windows-v1.0.0)
 
 Built with **YACReader features layered right over ANY live website** (plus local `.cbz` / `.zip` / image folder reading):

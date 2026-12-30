@@ -40,10 +40,10 @@
           "target": "portable",
           "arch": ["x64"]
         }
-      ],
-      "artifactName": "KuroShield-Windows-${version}-${target}.${ext}"
+      ]
     },
     "nsis": {
+      "artifactName": "KuroShield-Windows-${version}-Setup.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
