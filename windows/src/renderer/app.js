@@ -429,7 +429,17 @@ async function openSyncPanel() {
         <label style="font-size:12px;color:var(--muted)">Encryption Passphrase (optional, AES-256-GCM — must match Android)</label>
         <input id="syPass" type="password" placeholder="Optional secret passphrase" style="background:var(--elevated);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;user-select:text" />
       </div>
-      <div class="field-row"><label>Enable Auto-Sync (polls every ~4.5s)</label><input id="syOn" type="checkbox" ${s.enabled ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Enable Auto-Sync</label><input id="syOn" type="checkbox" ${s.enabled ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Sync Interval</label>
+        <select id="syInt">
+          <option value="1" ${Number(s.syncIntervalMinutes || 10) === 1 ? 'selected' : ''}>Every 1 min</option>
+          <option value="5" ${Number(s.syncIntervalMinutes || 10) === 5 ? 'selected' : ''}>Every 5 mins</option>
+          <option value="10" ${Number(s.syncIntervalMinutes || 10) === 10 ? 'selected' : ''}>Every 10 mins (Default)</option>
+          <option value="15" ${Number(s.syncIntervalMinutes || 10) === 15 ? 'selected' : ''}>Every 15 mins</option>
+          <option value="30" ${Number(s.syncIntervalMinutes || 10) === 30 ? 'selected' : ''}>Every 30 mins</option>
+          <option value="60" ${Number(s.syncIntervalMinutes || 10) === 60 ? 'selected' : ''}>Every 60 mins</option>
+        </select>
+      </div>
       <div class="field-row"><label>Live Mirror Open Tabs &amp; Active Page</label><input id="syMirror" type="checkbox" ${s.liveMirrorTabs ? 'checked' : ''} /></div>
       <div class="field-row"><label>Sync Manga Library &amp; Progress</label><input id="syLib" type="checkbox" ${s.syncLibrary ? 'checked' : ''} /></div>
       <div class="field-row"><label>Sync Bookmarks &amp; Scroll Positions</label><input id="syBm" type="checkbox" ${s.syncBookmarks ? 'checked' : ''} /></div>
@@ -457,6 +467,7 @@ async function openSyncPanel() {
 
     const collectPatch = () => ({
       enabled: body.querySelector('#syOn').checked,
+      syncIntervalMinutes: Number(body.querySelector('#syInt').value || 10),
       token: body.querySelector('#syTok').value.trim(),
       gistId: body.querySelector('#syId').value.trim(),
       passphrase: body.querySelector('#syPass').value,

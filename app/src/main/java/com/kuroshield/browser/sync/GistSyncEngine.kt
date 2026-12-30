@@ -36,6 +36,7 @@ data class SyncConfig(
     var syncLibrary: Boolean = true,
     var syncBookmarks: Boolean = true,
     var syncScroll: Boolean = true,
+    var syncIntervalMinutes: Int = 10,
     var deviceId: String = "android-" + UUID.randomUUID().toString().take(8),
     var lastSyncAt: Long = 0L,
     var lastPushAt: Long = 0L,
@@ -70,7 +71,7 @@ class GistSyncEngine(
         private set
 
     @Volatile
-    var statusMessage: String = if (config.enabled) "Ready to sync" else "Not configured"
+    var statusMessage: String = if (config.enabled) "Ready (every ${config.syncIntervalMinutes} min)" else "Not configured"
         private set
 
     @Volatile
@@ -78,21 +79,20 @@ class GistSyncEngine(
         private set
 
     @Volatile
+    private var hasPendingPush: Boolean = false
+
+    @Volatile
     private var suppressPushUntilMs: Long = 0L
 
     private var pollActive = false
-    private val pushRunnable = Runnable {
-        if (config.enabled && !isApplyingRemote()) {
-            scope.launch { pushNow(silent = true) }
-        }
-    }
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (!pollActive) return
+            val intervalMs = config.syncIntervalMinutes.coerceIn(1, 120) * 60_000L
             if (config.enabled && isConfigured() && !isSyncing) {
-                scope.launch { pullNow(silent = true) }
+                scope.launch { runScheduledSync() }
             }
-            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+            mainHandler.postDelayed(this, intervalMs)
         }
     }
 
@@ -105,10 +105,10 @@ class GistSyncEngine(
     private fun isApplyingRemote(): Boolean = System.currentTimeMillis() < suppressPushUntilMs
 
     fun updateConfig(newConfig: SyncConfig) {
-        config = newConfig
+        config = newConfig.copy(syncIntervalMinutes = newConfig.syncIntervalMinutes.coerceIn(1, 120))
         saveConfig()
         if (config.enabled && isConfigured()) {
-            emitStatus("Connected • Waiting for sync")
+            emitStatus("Connected • Syncs every ${config.syncIntervalMinutes} min")
             if (pollActive) startPolling()
         } else {
             emitStatus(if (!isConfigured()) "Not configured" else "Paused")
@@ -119,20 +119,30 @@ class GistSyncEngine(
         pollActive = true
         mainHandler.removeCallbacks(pollRunnable)
         if (config.enabled && isConfigured()) {
-            mainHandler.postDelayed(pollRunnable, 1200L)
+            val intervalMs = config.syncIntervalMinutes.coerceIn(1, 120) * 60_000L
+            val sinceLast = System.currentTimeMillis() - config.lastSyncAt
+            val initialDelay = if (config.lastSyncAt == 0L || sinceLast >= intervalMs) 5_000L else (intervalMs - sinceLast).coerceAtLeast(5_000L)
+            mainHandler.postDelayed(pollRunnable, initialDelay)
         }
     }
 
     fun stopPolling() {
         pollActive = false
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.removeCallbacks(pushRunnable)
     }
 
-    fun schedulePush(delayMs: Long = 1500L) {
+    fun schedulePush(@Suppress("UNUSED_PARAMETER") delayMs: Long = 1500L) {
         if (!config.enabled || !isConfigured() || isApplyingRemote()) return
-        mainHandler.removeCallbacks(pushRunnable)
-        mainHandler.postDelayed(pushRunnable, delayMs)
+        hasPendingPush = true
+    }
+
+    private suspend fun runScheduledSync() {
+        if (hasPendingPush) {
+            val res = pushNow(silent = true)
+            if (res.isSuccess) hasPendingPush = false
+        } else {
+            pullNow(silent = true)
+        }
     }
 
     private fun emitStatus(msg: String) {
@@ -540,6 +550,7 @@ class GistSyncEngine(
                 syncLibrary = o.optBoolean("syncLibrary", true),
                 syncBookmarks = o.optBoolean("syncBookmarks", true),
                 syncScroll = o.optBoolean("syncScroll", true),
+                syncIntervalMinutes = o.optInt("syncIntervalMinutes", 10).coerceIn(1, 120),
                 deviceId = o.optString("deviceId", "android-" + UUID.randomUUID().toString().take(8)),
                 lastSyncAt = o.optLong("lastSyncAt", 0L),
                 lastPushAt = o.optLong("lastPushAt", 0L),
@@ -561,6 +572,7 @@ class GistSyncEngine(
                 put("syncLibrary", config.syncLibrary)
                 put("syncBookmarks", config.syncBookmarks)
                 put("syncScroll", config.syncScroll)
+                put("syncIntervalMinutes", config.syncIntervalMinutes)
                 put("deviceId", config.deviceId)
                 put("lastSyncAt", config.lastSyncAt)
                 put("lastPushAt", config.lastPushAt)
@@ -577,7 +589,6 @@ class GistSyncEngine(
 
     companion object {
         const val GIST_FILENAME = "kuroshield_sync.json"
-        private const val POLL_INTERVAL_MS = 4500L
         private const val PBKDF2_ITER = 100_000
 
         fun wrapEnvelope(payload: JSONObject, passphrase: String): String {

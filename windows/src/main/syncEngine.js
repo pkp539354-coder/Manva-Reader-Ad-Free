@@ -5,7 +5,7 @@ const crypto = require('crypto');
 
 const GIST_FILENAME = 'kuroshield_sync.json';
 const PBKDF2_ITER = 100000;
-const POLL_INTERVAL_MS = 4500;
+const DEFAULT_INTERVAL_MIN = 10;
 
 const DEFAULT_SYNC_CONFIG = {
   enabled: false,
@@ -16,6 +16,7 @@ const DEFAULT_SYNC_CONFIG = {
   syncLibrary: true,
   syncBookmarks: true,
   syncScroll: true,
+  syncIntervalMinutes: DEFAULT_INTERVAL_MIN,
   deviceId: 'windows-' + crypto.randomUUID().slice(0, 8),
   lastSyncAt: 0,
   lastPushAt: 0,
@@ -174,9 +175,11 @@ class GistSyncEngine {
 
   updateConfig(patch = {}) {
     this.config = { ...this.config, ...patch };
+    const mins = Math.max(1, Math.min(120, Number(this.config.syncIntervalMinutes || DEFAULT_INTERVAL_MIN)));
+    this.config.syncIntervalMinutes = mins;
     this._saveConfig();
     if (this.config.enabled && this.isConfigured()) {
-      this._emitStatus('Connected • Waiting for sync');
+      this._emitStatus(`Connected • Syncs every ${mins} min`);
       this.startPolling();
     } else {
       this.stopPolling();
@@ -185,34 +188,37 @@ class GistSyncEngine {
     return this.getPublicState();
   }
 
+  _runScheduledSync() {
+    if (!this.config.enabled || !this.isConfigured() || this.isSyncing) return;
+    if (this.hasPendingPush) {
+      this.pushNow(true)
+        .then((res) => { if (res && res.ok) this.hasPendingPush = false; })
+        .catch(() => {});
+    } else {
+      this.pullNow(true).catch(() => {});
+    }
+  }
+
   startPolling() {
     this.stopPolling();
     if (!this.config.enabled || !this.isConfigured()) return;
-    this.pollTimer = setInterval(() => {
-      if (this.config.enabled && this.isConfigured() && !this.isSyncing) {
-        this.pullNow(true).catch(() => {});
-      }
-    }, POLL_INTERVAL_MS);
-    setTimeout(() => {
-      if (this.config.enabled && this.isConfigured() && !this.isSyncing) {
-        this.pullNow(true).catch(() => {});
-      }
-    }, 1500);
+    const intervalMs = Math.max(1, Math.min(120, Number(this.config.syncIntervalMinutes || DEFAULT_INTERVAL_MIN))) * 60000;
+    const sinceLast = Date.now() - Number(this.config.lastSyncAt || 0);
+    const initialDelay = (!this.config.lastSyncAt || sinceLast >= intervalMs) ? 5000 : Math.max(5000, intervalMs - sinceLast);
+    this.initialTimer = setTimeout(() => {
+      this._runScheduledSync();
+      this.pollTimer = setInterval(() => this._runScheduledSync(), intervalMs);
+    }, initialDelay);
   }
 
   stopPolling() {
+    if (this.initialTimer) { clearTimeout(this.initialTimer); this.initialTimer = null; }
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
-    if (this.pushTimer) { clearTimeout(this.pushTimer); this.pushTimer = null; }
   }
 
-  schedulePush(delayMs = 1500) {
+  schedulePush() {
     if (!this.config.enabled || !this.isConfigured() || Date.now() < this.suppressPushUntilMs) return;
-    clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => {
-      if (this.config.enabled && Date.now() >= this.suppressPushUntilMs) {
-        this.pushNow(true).catch(() => {});
-      }
-    }, delayMs);
+    this.hasPendingPush = true;
   }
 
   _buildPayload() {

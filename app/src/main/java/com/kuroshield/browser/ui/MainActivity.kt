@@ -2093,8 +2093,8 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     13 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.7.0")
-                        .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (works on 4G/5G mobile data & hotspot, no home Wi-Fi needed)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
+                        .setTitle("KuroShield v1.7.1")
+                        .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (default every 10 mins, configurable; works on 4G/5G & hotspot)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
                         .setPositiveButton("OK", null)
                         .setNeutralButton("Sync Settings") { _, _ -> showSyncDialog() }
                         .show()
@@ -2132,10 +2132,26 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             setText(cfg.passphrase)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        val intervalOptions = listOf(1, 5, 10, 15, 30, 60)
+        var selectedIntervalMin = if (cfg.syncIntervalMinutes in intervalOptions) cfg.syncIntervalMinutes else 10
+        val btnInterval = MaterialButton(this).apply {
+            text = "Sync Interval: Every $selectedIntervalMin min"
+            textSize = 12f
+        }
         val swEnabled = MaterialSwitch(this).apply {
-            text = "Enable Auto-Sync (every ~4.5s while open)"
+            text = "Enable Auto-Sync (every $selectedIntervalMin min while open)"
             isChecked = cfg.enabled
             setPadding(0, 14, 0, 6)
+        }
+        btnInterval.setOnClickListener {
+            val labels = intervalOptions.map { if (it == 1) "Every 1 minute" else "Every $it minutes" }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Choose Sync Interval")
+                .setItems(labels) { _, idx ->
+                    selectedIntervalMin = intervalOptions[idx]
+                    btnInterval.text = "Sync Interval: Every $selectedIntervalMin min"
+                    swEnabled.text = "Enable Auto-Sync (every $selectedIntervalMin min while open)"
+                }.show()
         }
         val swMirror = MaterialSwitch(this).apply {
             text = "Live Mirror Open Tabs & Active Page"
@@ -2192,6 +2208,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         box.addView(etToken)
         box.addView(etGistId)
         box.addView(etPass)
+        box.addView(btnInterval)
         box.addView(swEnabled)
         box.addView(swMirror)
         box.addView(swLib)
@@ -2210,7 +2227,8 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     liveMirrorTabs = swMirror.isChecked,
                     syncLibrary = swLib.isChecked,
                     syncBookmarks = swBm.isChecked,
-                    syncScroll = swBm.isChecked
+                    syncScroll = swBm.isChecked,
+                    syncIntervalMinutes = selectedIntervalMin
                 )
             )
         }
@@ -2288,7 +2306,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 applyFormToConfig()
                 if (app.syncEngine.config.enabled && app.syncEngine.isConfigured()) {
                     app.syncEngine.startPolling()
-                    Toast.makeText(this, "Sync enabled!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Sync enabled (every $selectedIntervalMin min)!", Toast.LENGTH_SHORT).show()
                 } else {
                     app.syncEngine.stopPolling()
                 }
