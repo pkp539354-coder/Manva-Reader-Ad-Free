@@ -4,18 +4,20 @@ An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup 
 
 ## Download APK
 
-**[Download KuroShield.apk (v1.1.0, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/raw/main/releases/KuroShield.apk)**
+**[Download KuroShield-v1.2.0.apk (Latest, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.2.0/KuroShield-v1.2.0.apk)**
 
-*(You can also find it inside [`releases/KuroShield.apk`](releases/KuroShield.apk) or on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.1.0) page.)*
+*(Also available on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.2.0) page and inside [`releases/KuroShield.apk`](releases/KuroShield.apk).)*
 
-### What's New in v1.1.0
-- **True Immersive Fullscreen + Auto-Hide Bars:** hides both Android status/navigation bars and slides browser bars away automatically when scrolling down (fixed Android 15 edge-to-edge overlap!)
-- **3-Finger Tap Smooth Auto-Scroller:** tap anywhere with 3 fingers simultaneously (in the browser or Reader Mode) to toggle silky-smooth slow auto-scrolling (`0.4x`–`8.0x`, haptic pulse, auto-fading pill)
-- **Live Website Reading Enhancements:** **Seamless Webtoon Fit** (collapses giant white ad gaps between panels), **Night Invert Colors**, **Volume-Key Smooth Scrolling**, **Jump to Top/Bottom**, razor-thin **bottom reading progress bar**, and floating **Prev / Next Chapter** buttons in fullscreen
+### What's New in v1.2.0
+- **Zero-Button Pure Fullscreen:** hides **100%** of floating buttons, pills, and auto-scroll bars in fullscreen — tap the invisible **bottom-right or top-right corner** to reveal all controls anytime! Scrolling back up no longer pops bars over your panels.
+- **Recalibrated Smooth Auto-Scroll:** faster, properly calibrated speed curve (`1.0x` ≈ 120 px/s, default `1.5x`, range `0.4x`–`10.0x`), `postOnAnimation` silky frame pacing, and quick speed presets (`0.8x` / `2.5x`)!
+- **Verified Free Manhwa & Webtoon Hubs on Home Page:** **WEBTOON**, **Toonsutra** (EN/HI/TA/BN+), **Tapas**, **MangaDex**, **Comix**, **ComicK**, **MANGA Plus**, **Manta**, and **EverythingMoe** directory (auto-added for existing users too!)
+- **Aggressive Ad-Gap Collapser + Eager Panel Preloader:** continuous `MutationObserver` removes empty blocked-ad wrappers & tall white gaps, locks horizontal wobble, eagerly loads lazy-loaded panels, plus a one-tap **Fix Blank Gaps (Deep Clean)** button in the Menu!
+- **SPA Chapter Tracking & Session Timer:** `doUpdateVisitedHistory` tracks chapter changes on Next.js sites cleanly, plus a live reading session timer in Settings.
 
 ### How to install on your Android phone
-1. Tap the **Download KuroShield.apk** link above on your phone.
-2. Open the downloaded APK file (it will cleanly update over v1.0.0 without losing your saved data!).
+1. Tap the **Download KuroShield-v1.2.0.apk** link above on your phone.
+2. Open the downloaded APK file (updates cleanly over v1.0.0 / v1.1.0 without losing your saved data!).
 3. If prompted, allow **Install from unknown sources** for your browser/Files app.
 4. Open **KuroShield**!
 

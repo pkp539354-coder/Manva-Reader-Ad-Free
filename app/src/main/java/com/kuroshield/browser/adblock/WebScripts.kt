@@ -174,12 +174,27 @@ object WebScripts {
     }
 
     /**
-     * Live website manga enhancer:
-     * - Removes giant empty white/black gaps between manhwa/webtoon panels
+     * Live website manga enhancer (v1.2.0):
+     * - Locks horizontal wobble (overflow-x: hidden)
+     * - Removes giant empty white/black gaps left by blocked ads & empty parent wrappers
      * - Stretches reader images edge-to-edge (100% width) with zero margin
-     * - Hides floating Discord/social/sticky headers/footers while reading
+     * - Forces lazy-loaded images to eagerly decode (fewer blank white gaps while auto-scrolling!)
+     * - MutationObserver keeps cleaning dynamically-inserted Next.js/SPA ad slots
      */
-    fun webtoonSeamlessFitJs(enabled: Boolean): String = if (enabled) {
+    fun webtoonSeamlessFitJs(enabled: Boolean, eagerPreload: Boolean = true): String = if (enabled) {
+        val eagerJs = if (eagerPreload) """
+          try {
+            document.querySelectorAll('img').forEach(img => {
+              if (img.loading === 'lazy') img.loading = 'eager';
+              img.decoding = 'async';
+              const lazy = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src');
+              if (lazy && (!img.getAttribute('src') || img.getAttribute('src').includes('blank') || img.getAttribute('src').startsWith('data:image/svg'))) {
+                img.setAttribute('src', lazy);
+              }
+            });
+          } catch(e){}
+        """ else ""
+
         """
         (function(){
           let st = document.getElementById('__kuro_webtoon_fit');
@@ -189,6 +204,10 @@ object WebScripts {
             (document.head || document.documentElement).appendChild(st);
           }
           st.textContent = `
+            html, body {
+              overflow-x: hidden !important;
+              max-width: 100vw !important;
+            }
             .reading-content img, #readerarea img, .reader-area img,
             .chapter-content img, .container-chapter-reader img, #vungdoc img,
             .page-break img, .viewer-list img, #chapter-reader img,
@@ -220,19 +239,66 @@ object WebScripts {
               line-height: 0 !important;
               min-height: 0 !important;
             }
-            /* Hide empty ad placeholder spacers left behind after blocking */
             #readerarea > div:empty, .reading-content > div:empty,
             .chapter-content > div:empty, [class*="ad-space" i],
-            [class*="ad_space" i], [class*="spacer" i],
-            header.sticky, .fixed-bottom, [class*="floating-btn" i],
-            [class*="discord-widget" i], .scrollToTop, #scrollToTop {
+            [class*="ad_space" i], [class*="ad-wrap" i], [class*="ad-slot" i],
+            [class*="banner-ad" i], [class*="spacer" i], [class*="k-ads" i],
+            [class*="code-block" i], header.sticky, .fixed-bottom,
+            [class*="floating-btn" i], [class*="discord-widget" i],
+            .scrollToTop, #scrollToTop {
               display: none !important;
               height: 0 !important;
               min-height: 0 !important;
+              max-height: 0 !important;
               margin: 0 !important;
               padding: 0 !important;
             }
           `;
+
+          function collapseAdGaps() {
+            try {
+              const badRe = /ad[-_]?slot|ad[-_]?box|ad[-_]?wrap|ad[-_]?banner|adsense|adsbygoogle|sponsored|promo[-_]?box|k-ads|code-block/i;
+              document.querySelectorAll('div, section, aside, center').forEach(el => {
+                if (el.querySelector('img, picture, canvas')) return;
+                const txt = (el.textContent || '').trim();
+                const cls = ((el.className || '') + ' ' + (el.id || '')).toString();
+                if (badRe.test(cls) && txt.length < 40) {
+                  el.style.setProperty('display', 'none', 'important');
+                  el.style.setProperty('height', '0', 'important');
+                  el.style.setProperty('min-height', '0', 'important');
+                  el.style.setProperty('margin', '0', 'important');
+                  el.style.setProperty('padding', '0', 'important');
+                  return;
+                }
+                // Collapse completely empty tall white/blank placeholder boxes (e.g. blocked ad containers)
+                if (txt.length === 0 && el.children.length <= 2) {
+                  const r = el.getBoundingClientRect();
+                  const onlyHidden = Array.from(el.children).every(c => {
+                    const cs = getComputedStyle(c);
+                    return cs.display === 'none' || cs.visibility === 'hidden' || c.tagName === 'SCRIPT' || c.tagName === 'IFRAME' || c.tagName === 'INS';
+                  });
+                  if (onlyHidden && r.height >= 45 && r.height <= 900) {
+                    el.style.setProperty('display', 'none', 'important');
+                    el.style.setProperty('min-height', '0', 'important');
+                    el.style.setProperty('height', '0', 'important');
+                    el.style.setProperty('margin', '0', 'important');
+                    el.style.setProperty('padding', '0', 'important');
+                  }
+                }
+              });
+            } catch(e){}
+            $eagerJs
+          }
+
+          collapseAdGaps();
+          if (!window.__kuroGapObserver && window.MutationObserver && document.body) {
+            let timer = null;
+            window.__kuroGapObserver = new MutationObserver(() => {
+              clearTimeout(timer);
+              timer = setTimeout(collapseAdGaps, 350);
+            });
+            window.__kuroGapObserver.observe(document.body, { childList: true, subtree: true });
+          }
         })();
         """.trimIndent()
     } else {
@@ -240,9 +306,49 @@ object WebScripts {
         (function(){
           const st = document.getElementById('__kuro_webtoon_fit');
           if (st) st.remove();
+          if (window.__kuroGapObserver) {
+            window.__kuroGapObserver.disconnect();
+            window.__kuroGapObserver = null;
+          }
         })();
         """.trimIndent()
     }
+
+    /**
+     * One-tap aggressive blank gap & sticky clutter cleaner for tough Next.js/SPA scan sites.
+     */
+    const val DEEP_CLEAN_GAPS_JS = """
+        (function(){
+          let removed = 0;
+          try {
+            document.querySelectorAll('div, section, aside, p, span').forEach(el => {
+              if (el.querySelector('img, picture, canvas, a, button, input')) return;
+              const txt = (el.textContent || '').trim();
+              if (txt.length === 0) {
+                const r = el.getBoundingClientRect();
+                if (r.height >= 60 && r.height <= 1200) {
+                  el.style.setProperty('display', 'none', 'important');
+                  el.style.setProperty('height', '0', 'important');
+                  el.style.setProperty('min-height', '0', 'important');
+                  el.style.setProperty('margin', '0', 'important');
+                  el.style.setProperty('padding', '0', 'important');
+                  removed++;
+                }
+              }
+            });
+            // Also collapse tall margin/padding inside reader image wrappers
+            document.querySelectorAll('img').forEach(img => {
+              const r = img.getBoundingClientRect();
+              if (r.width >= 200) {
+                img.style.setProperty('margin-top', '0', 'important');
+                img.style.setProperty('margin-bottom', '0', 'important');
+                if (img.loading === 'lazy') img.loading = 'eager';
+              }
+            });
+          } catch(e){}
+          return removed;
+        })();
+    """
 
     /**
      * Night Reading Invert Filter for bright white webtoon backgrounds.

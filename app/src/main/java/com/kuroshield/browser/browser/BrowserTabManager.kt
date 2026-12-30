@@ -270,7 +270,6 @@ class BrowserTabManager(
         wv.settings.apply {
             javaScriptEnabled = store.settings.javascriptEnabled
             domStorageEnabled = true
-            databaseEnabled = !tab.isPrivate
             loadWithOverviewMode = true
             useWideViewPort = true
             builtInZoomControls = true
@@ -427,9 +426,12 @@ class BrowserTabManager(
                     )
                 }
 
-                // Inject live manga website enhancements (collapse ad gaps, full-width panels, invert)
+                // Inject live manga website enhancements (collapse ad gaps, full-width panels, eager preload, invert)
                 if (store.settings.webtoonSeamlessFit) {
-                    view.evaluateJavascript(WebScripts.webtoonSeamlessFitJs(true), null)
+                    view.evaluateJavascript(
+                        WebScripts.webtoonSeamlessFitJs(true, store.settings.eagerPreloadImages),
+                        null
+                    )
                 }
                 if (store.settings.browserInvertColors) {
                     view.evaluateJavascript(WebScripts.invertColorsJs(true), null)
@@ -457,6 +459,29 @@ class BrowserTabManager(
 
                 mainHandler.postDelayed({ captureThumbnail(tab.id, view) }, 600)
                 mainHandler.post { callbacks.onTabUpdated(tab) }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (view == null || url.isNullOrBlank() || url.startsWith("about:") || isReload) return
+                if (url != tab.url) {
+                    tab.url = url
+                    tab.lastUpdated = System.currentTimeMillis()
+                    if (!tab.isPrivate) {
+                        store.addHistory(url, view.title?.takeIf { it.isNotBlank() } ?: tab.title, tab.isMangaTab)
+                        store.saveTabs()
+                    }
+                    if (store.settings.webtoonSeamlessFit) {
+                        mainHandler.postDelayed({
+                            view.evaluateJavascript(
+                                WebScripts.webtoonSeamlessFitJs(true, store.settings.eagerPreloadImages),
+                                null
+                            )
+                        }, 600)
+                    }
+                    mainHandler.postDelayed({ detectPrevNextLinks(view, tab) }, 800)
+                    mainHandler.post { callbacks.onTabUpdated(tab) }
+                }
             }
 
             override fun onReceivedError(

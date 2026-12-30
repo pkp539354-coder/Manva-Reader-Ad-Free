@@ -115,8 +115,12 @@ class LocalStore(private val context: Context) {
             put("browserVolumeKeysScroll", s.browserVolumeKeysScroll)
             put("browserTapZoneScroll", s.browserTapZoneScroll)
             put("webtoonSeamlessFit", s.webtoonSeamlessFit)
+            put("eagerPreloadImages", s.eagerPreloadImages)
             put("browserInvertColors", s.browserInvertColors)
             put("showChapterProgressBar", s.showChapterProgressBar)
+            put("hideButtonsCompletelyInFullscreen", s.hideButtonsCompletelyInFullscreen)
+            put("manhwaCatalogVersion", s.manhwaCatalogVersion)
+            put("scrollSpeedCalibratedV2", s.scrollSpeedCalibratedV2)
             put("totalAdsBlocked", s.totalAdsBlocked)
             put("totalTrackersBlocked", s.totalTrackersBlocked)
             put("totalPopupsBlocked", s.totalPopupsBlocked)
@@ -129,7 +133,10 @@ class LocalStore(private val context: Context) {
     }
 
     private fun loadSettings(): GlobalSettings {
-        val raw = readTextOrNull(settingsFile) ?: return GlobalSettings()
+        val raw = readTextOrNull(settingsFile) ?: return GlobalSettings(
+            manhwaCatalogVersion = CURRENT_CATALOG_VERSION,
+            scrollSpeedCalibratedV2 = true
+        )
         return try {
             val o = JSONObject(raw)
             GlobalSettings(
@@ -152,7 +159,7 @@ class LocalStore(private val context: Context) {
                 keepScreenOn = o.optBoolean("keepScreenOn", true),
                 tapZonesEnabled = o.optBoolean("tapZonesEnabled", true),
                 autoScrollSpeed = o.optInt("autoScrollSpeed", 4),
-                autoScrollSpeedFloat = o.optDouble("autoScrollSpeedFloat", 1.2).toFloat(),
+                autoScrollSpeedFloat = o.optDouble("autoScrollSpeedFloat", 1.5).toFloat(),
                 dimmerAlpha = o.optDouble("dimmerAlpha", 0.0).toFloat(),
                 warmthAlpha = o.optDouble("warmthAlpha", 0.0).toFloat(),
                 fullscreenEnabled = o.optBoolean("fullscreenEnabled", true),
@@ -161,8 +168,12 @@ class LocalStore(private val context: Context) {
                 browserVolumeKeysScroll = o.optBoolean("browserVolumeKeysScroll", true),
                 browserTapZoneScroll = o.optBoolean("browserTapZoneScroll", false),
                 webtoonSeamlessFit = o.optBoolean("webtoonSeamlessFit", true),
+                eagerPreloadImages = o.optBoolean("eagerPreloadImages", true),
                 browserInvertColors = o.optBoolean("browserInvertColors", false),
-                showChapterProgressBar = o.optBoolean("showChapterProgressBar", true),
+                showChapterProgressBar = o.optBoolean("showChapterProgressBar", false),
+                hideButtonsCompletelyInFullscreen = o.optBoolean("hideButtonsCompletelyInFullscreen", true),
+                manhwaCatalogVersion = o.optInt("manhwaCatalogVersion", 0),
+                scrollSpeedCalibratedV2 = o.optBoolean("scrollSpeedCalibratedV2", false),
                 totalAdsBlocked = o.optLong("totalAdsBlocked", 0L),
                 totalTrackersBlocked = o.optLong("totalTrackersBlocked", 0L),
                 totalPopupsBlocked = o.optLong("totalPopupsBlocked", 0L),
@@ -598,15 +609,57 @@ class LocalStore(private val context: Context) {
     }
 
     private fun defaultSpeedDials(): MutableList<Bookmark> = mutableListOf(
-        Bookmark(title = "MangaDex", url = "https://mangadex.org", accentColor = 0xFFFF6740.toInt()),
-        Bookmark(title = "MANGA Plus", url = "https://mangaplus.shueisha.co.jp", accentColor = 0xFFDC0914.toInt()),
-        Bookmark(title = "WEBTOON", url = "https://www.webtoons.com", accentColor = 0xFF00D564.toInt()),
-        Bookmark(title = "ComicK", url = "https://comick.io", accentColor = 0xFF3B82F6.toInt()),
-        Bookmark(title = "Bato", url = "https://bato.to", accentColor = 0xFF8B5CF6.toInt()),
+        Bookmark(title = "WEBTOON", url = "https://www.webtoons.com/en/", accentColor = 0xFF00D564.toInt()),
+        Bookmark(title = "Toonsutra", url = "https://www.toonsutra.com/manhwa", accentColor = 0xFFFF6B00.toInt()),
+        Bookmark(title = "Tapas", url = "https://tapas.io/", accentColor = 0xFFFACC15.toInt()),
+        Bookmark(title = "MangaDex", url = "https://mangadex.org/", accentColor = 0xFFFF6740.toInt()),
+        Bookmark(title = "Comix", url = "https://comix.to/", accentColor = 0xFF14B8A6.toInt()),
+        Bookmark(title = "ComicK", url = "https://comick.io/", accentColor = 0xFF3B82F6.toInt()),
+        Bookmark(title = "MANGA Plus", url = "https://mangaplus.shueisha.co.jp/", accentColor = 0xFFDC0914.toInt()),
+        Bookmark(title = "Manta", url = "https://www.manta.net/", accentColor = 0xFF8B5CF6.toInt()),
+        Bookmark(title = "EverythingMoe", url = "https://everythingmoe.com/section/manga", accentColor = 0xFFEC4899.toInt()),
         Bookmark(title = "MyAnimeList", url = "https://myanimelist.net/manga.php", accentColor = 0xFF2E51A2.toInt()),
         Bookmark(title = "AniList", url = "https://anilist.co/search/manga", accentColor = 0xFF02A9FF.toInt()),
         Bookmark(title = "Brave Search", url = "https://search.brave.com", accentColor = 0xFFFB542B.toInt())
     )
+
+    init {
+        migrateIfNeeded()
+    }
+
+    private fun migrateIfNeeded() {
+        var settingsChanged = false
+        // Recalibrate v1.1 speed (8.0x old ~= 2.5x new) so upgraded users don't rocket down chapters
+        if (!settings.scrollSpeedCalibratedV2) {
+            settings.autoScrollSpeedFloat = when {
+                settings.autoScrollSpeedFloat >= 6f -> 2.4f
+                settings.autoScrollSpeedFloat >= 3f -> 1.8f
+                else -> 1.5f
+            }
+            settings.hideButtonsCompletelyInFullscreen = true
+            settings.showChapterProgressBar = false
+            settings.scrollSpeedCalibratedV2 = true
+            settingsChanged = true
+        }
+        // Add new verified live free manhwa sites without overwriting user's saved bookmarks
+        if (settings.manhwaCatalogVersion < CURRENT_CATALOG_VERSION) {
+            val defaults = defaultSpeedDials()
+            val existingHosts = bookmarks.map { domainOf(it.url) }.toSet()
+            var added = false
+            defaults.reversed().forEach { candidate ->
+                val host = domainOf(candidate.url)
+                if (host.isNotBlank() && !existingHosts.contains(host)) {
+                    bookmarks.add(0, candidate)
+                    added = true
+                }
+            }
+            // Also drop known dead bato.to default if untouched? Keep safe: only add new verified sites
+            if (added) saveBookmarks()
+            settings.manhwaCatalogVersion = CURRENT_CATALOG_VERSION
+            settingsChanged = true
+        }
+        if (settingsChanged) saveSettings()
+    }
 
     // ---- Offline Chapters ----
     fun saveOfflineChapters() {
@@ -695,6 +748,7 @@ class LocalStore(private val context: Context) {
     }
 
     companion object {
+        const val CURRENT_CATALOG_VERSION = 2
         private val ACCENT_COLORS = intArrayOf(
             0xFFFF5A1F.toInt(), 0xFF00C2FF.toInt(), 0xFF22C55E.toInt(),
             0xFF8B5CF6.toInt(), 0xFFEF4444.toInt(), 0xFFF59E0B.toInt()

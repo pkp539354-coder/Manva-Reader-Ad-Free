@@ -46,15 +46,38 @@
             android:clickable="false"
             android:focusable="false" />
 
-        <!-- Subtle floating restore-bars pill when in true fullscreen -->
+        <!-- INVISIBLE corner tap hotspots (ZERO visible pixels in fullscreen!) -->
+        <!-- Tap bottom-right or top-right corner to reveal all browser & reader controls -->
+        <View
+            android:id="@+id/btnCornerReveal"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:layout_gravity="bottom|end"
+            android:background="@color/transparent"
+            android:clickable="true"
+            android:focusable="false"
+            android:contentDescription="Tap corner to show controls"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/btnCornerRevealTop"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:layout_gravity="top|end"
+            android:background="@color/transparent"
+            android:clickable="true"
+            android:focusable="false"
+            android:contentDescription="Tap top corner to show controls"
+            android:visibility="gone" />
+
+        <!-- Subtle floating chapter quick-bar (ONLY visible when bars are revealed, NEVER in fullscreen!) -->
         <LinearLayout
             android:id="@+id/fullscreenRestorePill"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:layout_gravity="bottom|end"
             android:layout_marginEnd="10dp"
-            android:layout_marginBottom="10dp"
-            android:alpha="0.65"
+            android:layout_marginBottom="60dp"
             android:background="@drawable/bg_pill_dark"
             android:elevation="10dp"
             android:gravity="center_vertical"
@@ -100,31 +123,31 @@
                 android:layout_width="28dp"
                 android:layout_height="28dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Show Browser Bars"
+                android:contentDescription="Enter Fullscreen"
                 android:padding="4dp"
-                android:src="@drawable/ic_fullscreen_exit"
+                android:src="@drawable/ic_fullscreen"
                 app:tint="@color/white" />
         </LinearLayout>
 
-        <!-- Floating Browser Auto-Scroll Pill (supports ultra-slow 0.5x..10x speeds!) -->
+        <!-- Floating Browser Auto-Scroll Pill (auto-hides completely in fullscreen so it never covers speech bubbles!) -->
         <LinearLayout
             android:id="@+id/autoScrollPill"
             android:layout_width="wrap_content"
-            android:layout_height="42dp"
+            android:layout_height="40dp"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="66dp"
+            android:layout_marginBottom="102dp"
             android:background="@drawable/bg_pill_dark"
             android:elevation="12dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
             android:visibility="gone">
 
             <ImageButton
                 android:id="@+id/btnScrollPlayPause"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:padding="5dp"
                 android:src="@drawable/ic_pause"
@@ -132,8 +155,8 @@
 
             <TextView
                 android:id="@+id/btnScrollSlower"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:gravity="center"
                 android:text="−"
                 android:textColor="@color/text_primary"
@@ -144,29 +167,54 @@
                 android:id="@+id/tvScrollSpeed"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minWidth="38dp"
                 android:gravity="center"
-                android:paddingStart="3dp"
-                android:paddingEnd="3dp"
-                android:text="1.2x"
+                android:minWidth="38dp"
+                android:text="1.5x"
                 android:textColor="@color/white"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/btnScrollFaster"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:gravity="center"
                 android:text="+"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
+            <TextView
+                android:id="@+id/btnSpeedSlow"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_chip_inactive"
+                android:gravity="center"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="0.8x"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnSpeedFast"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_chip_inactive"
+                android:gravity="center"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="2.5x"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
             <ImageButton
                 android:id="@+id/btnScrollClose"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:padding="5dp"
                 android:src="@drawable/ic_close"

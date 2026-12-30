@@ -68,12 +68,12 @@ class MangaReaderActivity : AppCompatActivity() {
     private val autoScrollRunnable = object : Runnable {
         override fun run() {
             if (!isAutoScrolling) return
-            val speed = store.settings.autoScrollSpeedFloat.coerceIn(0.4f, 8.0f)
+            val speed = store.settings.autoScrollSpeedFloat.coerceIn(0.4f, 10.0f)
             if (currentMode == ReaderMode.WEBTOON) {
                 val now = android.os.SystemClock.uptimeMillis()
                 val dtSec = if (lastAutoScrollFrameMs == 0L) 0.016f else ((now - lastAutoScrollFrameMs) / 1000f).coerceIn(0.008f, 0.08f)
                 lastAutoScrollFrameMs = now
-                val pxPerSec = speed * 44f * resources.displayMetrics.density / 2.5f
+                val pxPerSec = speed * 44f * resources.displayMetrics.density
                 autoScrollPixelAccum += pxPerSec * dtSec
                 val wholePx = autoScrollPixelAccum.toInt()
                 if (wholePx >= 1) {
@@ -83,7 +83,7 @@ class MangaReaderActivity : AppCompatActivity() {
                 if (!binding.rvWebtoon.canScrollVertically(1)) {
                     stopAutoScroll()
                 } else {
-                    handler.postDelayed(this, 16L)
+                    binding.rvWebtoon.postOnAnimation(this)
                 }
             } else {
                 // In paged mode, auto-advance every few seconds
@@ -453,18 +453,25 @@ class MangaReaderActivity : AppCompatActivity() {
 
     private fun startAutoScroll() {
         isAutoScrolling = true
-        binding.readerAutoScrollPill.visibility = View.VISIBLE
-        binding.tvReaderScrollSpeed.text = "Auto ${store.settings.autoScrollSpeed}x"
+        lastAutoScrollFrameMs = 0L
+        autoScrollPixelAccum = 0f
+        binding.tvReaderScrollSpeed.text = String.format(java.util.Locale.US, "Auto %.1fx", store.settings.autoScrollSpeedFloat)
+        binding.readerAutoScrollPill.visibility = if (store.settings.hideButtonsCompletelyInFullscreen) View.GONE else View.VISIBLE
+        binding.tvCornerProgress.visibility = if (store.settings.hideButtonsCompletelyInFullscreen) View.GONE else View.VISIBLE
         hudVisible = false
         binding.topHud.visibility = View.GONE
         binding.bottomHud.visibility = View.GONE
-        handler.post(autoScrollRunnable)
+        binding.rvWebtoon.removeCallbacks(autoScrollRunnable)
+        handler.removeCallbacks(autoScrollRunnable)
+        binding.rvWebtoon.postOnAnimation(autoScrollRunnable)
     }
 
     private fun stopAutoScroll() {
         isAutoScrolling = false
+        binding.rvWebtoon.removeCallbacks(autoScrollRunnable)
         handler.removeCallbacks(autoScrollRunnable)
         binding.readerAutoScrollPill.visibility = View.GONE
+        binding.tvCornerProgress.visibility = View.VISIBLE
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

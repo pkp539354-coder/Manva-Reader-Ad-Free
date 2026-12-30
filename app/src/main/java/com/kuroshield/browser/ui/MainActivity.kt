@@ -109,9 +109,13 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             binding.tvGestureToast.alpha = 1f
         }.start()
     }
+    private val sessionStartMs = System.currentTimeMillis()
     private val autoFadeScrollPillRunnable = Runnable {
-        if (isBrowserAutoScrolling) {
-            binding.autoScrollPill.animate().alpha(0.32f).setDuration(300).start()
+        if (isFullscreenBarsHidden && store.settings.hideButtonsCompletelyInFullscreen) {
+            binding.autoScrollPill.animate().alpha(0f).setDuration(260).withEndAction {
+                binding.autoScrollPill.visibility = View.GONE
+                binding.autoScrollPill.alpha = 1f
+            }.start()
         }
     }
     private val browserScrollRunnable = object : Runnable {
@@ -126,9 +130,9 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             val dtSec = if (lastAutoScrollFrameMs == 0L) 0.016f else ((now - lastAutoScrollFrameMs) / 1000f).coerceIn(0.008f, 0.08f)
             lastAutoScrollFrameMs = now
 
-            // 1.0x = ~44 px/sec (super comfortable slow manga reading pace!)
-            val speed = store.settings.autoScrollSpeedFloat.coerceIn(0.5f, 8.0f)
-            val pxPerSec = speed * 44f * resources.displayMetrics.density / 2.5f
+            // Calibrated curve: 1.0x = ~120 px/s on a typical phone (1.5x default = ~180 px/s)
+            val speed = store.settings.autoScrollSpeedFloat.coerceIn(0.4f, 10.0f)
+            val pxPerSec = speed * 44f * resources.displayMetrics.density
             autoScrollPixelAccum += pxPerSec * dtSec
             val wholePx = autoScrollPixelAccum.toInt()
             if (wholePx >= 1) {
@@ -141,7 +145,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     return
                 }
             }
-            handler.postDelayed(this, 16L)
+            binding.root.postOnAnimation(this)
         }
     }
 
@@ -272,22 +276,50 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         val botHideY = (binding.bottomBar.height.takeIf { it > 0 } ?: 240).toFloat()
 
         if (hidden) {
-            binding.topToolbar.animate().translationY(topHideY).setDuration(220).start()
-            binding.progressBar.animate().translationY(topHideY).setDuration(220).start()
-            binding.bottomBar.animate().translationY(botHideY).setDuration(220).start()
-            binding.fullscreenRestorePill.visibility = View.VISIBLE
-            binding.fullscreenRestorePill.animate().alpha(0.68f).setDuration(220).start()
+            binding.topToolbar.animate().translationY(topHideY).setDuration(200).start()
+            binding.progressBar.animate().translationY(topHideY).setDuration(200).start()
+            binding.bottomBar.animate().translationY(botHideY).setDuration(200).start()
             binding.btnFullscreen.setImageResource(R.drawable.ic_fullscreen_exit)
+
+            // Hide ALL visible buttons completely in fullscreen!
+            binding.fullscreenRestorePill.visibility = View.GONE
+            binding.mangaDetectedBanner.visibility = View.GONE
+            if (store.settings.hideButtonsCompletelyInFullscreen) {
+                handler.removeCallbacks(autoFadeScrollPillRunnable)
+                binding.autoScrollPill.visibility = View.GONE
+            }
+            // Activate invisible bottom-right & top-right corner touch hotspots
+            binding.btnCornerReveal.visibility = View.VISIBLE
+            binding.btnCornerRevealTop.visibility = View.VISIBLE
+
+            if (!store.settings.showChapterProgressBar) {
+                binding.readingProgressBar.visibility = View.GONE
+            }
             if (store.settings.fullscreenEnabled) {
                 applySystemBarsVisibility(hideSystemBars = true)
             }
             binding.webViewContainer.setPadding(0, 0, 0, 0)
         } else {
-            binding.topToolbar.animate().translationY(0f).setDuration(200).start()
-            binding.progressBar.animate().translationY(0f).setDuration(200).start()
-            binding.bottomBar.animate().translationY(0f).setDuration(200).start()
-            binding.fullscreenRestorePill.visibility = View.GONE
+            binding.btnCornerReveal.visibility = View.GONE
+            binding.btnCornerRevealTop.visibility = View.GONE
+            binding.topToolbar.animate().translationY(0f).setDuration(190).start()
+            binding.progressBar.animate().translationY(0f).setDuration(190).start()
+            binding.bottomBar.animate().translationY(0f).setDuration(190).start()
             binding.btnFullscreen.setImageResource(R.drawable.ic_fullscreen)
+
+            // Show chapter quick-bar & auto-scroll pill only while bars are revealed!
+            if (tab?.isHome == false) {
+                binding.fullscreenRestorePill.visibility = View.VISIBLE
+                binding.fullscreenRestorePill.alpha = 1f
+                if (isBrowserAutoScrolling) {
+                    handler.removeCallbacks(autoFadeScrollPillRunnable)
+                    binding.autoScrollPill.alpha = 1f
+                    binding.autoScrollPill.visibility = View.VISIBLE
+                }
+            } else {
+                binding.fullscreenRestorePill.visibility = View.GONE
+                binding.autoScrollPill.visibility = View.GONE
+            }
             applySystemBarsVisibility(hideSystemBars = false)
             updateContentPaddingForBars()
         }
@@ -407,12 +439,23 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             val enter = !isFullscreenBarsHidden
             setFullscreenBarsHidden(enter, manual = enter)
             if (enter) {
-                showGestureToast("Fullscreen ON • Tap corner icon to exit")
+                showGestureToast("Fullscreen • Tap right corner for buttons")
             }
         }
 
-        binding.btnRestoreBars.setOnClickListener {
+        binding.btnCornerReveal.setOnClickListener {
+            binding.root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             setFullscreenBarsHidden(false, manual = false)
+        }
+
+        binding.btnCornerRevealTop.setOnClickListener {
+            binding.root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            setFullscreenBarsHidden(false, manual = false)
+        }
+
+        binding.btnRestoreBars.setOnClickListener {
+            setFullscreenBarsHidden(true, manual = true)
+            showGestureToast("Fullscreen • Tap right corner for buttons")
         }
 
         binding.btnMiniAutoScroll.setOnClickListener {
@@ -556,6 +599,22 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         home.rvContinueReading.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         home.rvContinueReading.adapter = continueAdapter
 
+        val hubs = listOf(
+            ManhwaHub("WEBTOON", "Official free manhwa", "https://www.webtoons.com/en/", "OFFICIAL", 0xFF00D564.toInt()),
+            ManhwaHub("Toonsutra", "EN / HI / TA / BN+", "https://www.toonsutra.com/manhwa", "MULTI-LANG", 0xFFFF6B00.toInt()),
+            ManhwaHub("Tapas", "Official webcomics", "https://tapas.io/", "FREE EP.", 0xFFF59E0B.toInt()),
+            ManhwaHub("MangaDex", "Ad-free community", "https://mangadex.org/", "NO ADS", 0xFFFF6740.toInt()),
+            ManhwaHub("Comix", "Clean manhwa reader", "https://comix.to/", "FREE", 0xFF14B8A6.toInt()),
+            ManhwaHub("ComicK", "Huge manhwa catalog", "https://comick.io/", "FREE", 0xFF3B82F6.toInt()),
+            ManhwaHub("MANGA Plus", "Shueisha official", "https://mangaplus.shueisha.co.jp/", "OFFICIAL", 0xFFDC0914.toInt()),
+            ManhwaHub("Manta", "Romance & fantasy", "https://www.manta.net/", "OFFICIAL", 0xFF8B5CF6.toInt()),
+            ManhwaHub("EverythingMoe", "Updated site list", "https://everythingmoe.com/section/manga", "DIRECTORY", 0xFFEC4899.toInt())
+        )
+        home.rvManhwaHubs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        home.rvManhwaHubs.adapter = ManhwaHubAdapter(hubs) { hub ->
+            loadUrlInCurrentTab(hub.url)
+        }
+
         refreshHomeDashboard()
     }
 
@@ -600,6 +659,17 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         binding.btnZapperDone.setOnClickListener { setZapperMode(false) }
 
         // Browser Auto-scroll pill
+        fun setAutoScrollSpeed(newSpeed: Float) {
+            handler.removeCallbacks(autoFadeScrollPillRunnable)
+            binding.autoScrollPill.alpha = 1f
+            val clamped = (Math.round(newSpeed * 10f) / 10f).coerceIn(0.4f, 10.0f)
+            store.settings.autoScrollSpeedFloat = clamped
+            store.saveSettings()
+            binding.tvScrollSpeed.text = String.format(Locale.US, "%.1fx", clamped)
+            if (isBrowserAutoScrolling && isFullscreenBarsHidden && store.settings.hideButtonsCompletelyInFullscreen) {
+                handler.postDelayed(autoFadeScrollPillRunnable, 2200L)
+            }
+        }
         binding.btnScrollPlayPause.setOnClickListener {
             handler.removeCallbacks(autoFadeScrollPillRunnable)
             binding.autoScrollPill.alpha = 1f
@@ -609,34 +679,28 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 lastAutoScrollFrameMs = 0L
                 autoScrollPixelAccum = 0f
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                handler.post(browserScrollRunnable)
-                handler.postDelayed(autoFadeScrollPillRunnable, 3500L)
+                binding.root.postOnAnimation(browserScrollRunnable)
+                if (isFullscreenBarsHidden && store.settings.hideButtonsCompletelyInFullscreen) {
+                    handler.postDelayed(autoFadeScrollPillRunnable, 2000L)
+                }
             } else {
                 binding.btnScrollPlayPause.setImageResource(R.drawable.ic_play)
-                handler.removeCallbacks(browserScrollRunnable)
+                binding.root.removeCallbacks(browserScrollRunnable)
                 if (!isFullscreenBarsHidden) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
         binding.btnScrollSlower.setOnClickListener {
-            handler.removeCallbacks(autoFadeScrollPillRunnable)
-            binding.autoScrollPill.alpha = 1f
             val cur = store.settings.autoScrollSpeedFloat
-            val step = if (cur <= 1.5f) 0.2f else 0.5f
-            store.settings.autoScrollSpeedFloat = (Math.round((cur - step) * 10f) / 10f).coerceAtLeast(0.4f)
-            store.saveSettings()
-            binding.tvScrollSpeed.text = String.format(Locale.US, "%.1fx", store.settings.autoScrollSpeedFloat)
-            if (isBrowserAutoScrolling) handler.postDelayed(autoFadeScrollPillRunnable, 3500L)
+            val step = if (cur <= 1.6f) 0.2f else 0.5f
+            setAutoScrollSpeed(cur - step)
         }
         binding.btnScrollFaster.setOnClickListener {
-            handler.removeCallbacks(autoFadeScrollPillRunnable)
-            binding.autoScrollPill.alpha = 1f
             val cur = store.settings.autoScrollSpeedFloat
-            val step = if (cur < 1.5f) 0.2f else 0.5f
-            store.settings.autoScrollSpeedFloat = (Math.round((cur + step) * 10f) / 10f).coerceAtMost(8.0f)
-            store.saveSettings()
-            binding.tvScrollSpeed.text = String.format(Locale.US, "%.1fx", store.settings.autoScrollSpeedFloat)
-            if (isBrowserAutoScrolling) handler.postDelayed(autoFadeScrollPillRunnable, 3500L)
+            val step = if (cur < 1.6f) 0.2f else 0.5f
+            setAutoScrollSpeed(cur + step)
         }
+        binding.btnSpeedSlow.setOnClickListener { setAutoScrollSpeed(0.8f) }
+        binding.btnSpeedFast.setOnClickListener { setAutoScrollSpeed(2.5f) }
         binding.btnScrollClose.setOnClickListener { stopBrowserAutoScroll() }
     }
 
@@ -918,9 +982,11 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         if (tab.id != tabManager.currentTabId) return
         if (detection.isLikelyManga) {
             binding.btnReaderMode.setColorFilter(getColor(R.color.accent_manga))
-            binding.tvMangaDetected.text = "${detection.imageCount} pages detected • Open Reader"
-            binding.mangaDetectedBanner.visibility = View.VISIBLE
-            handler.postDelayed({ binding.mangaDetectedBanner.visibility = View.GONE }, 5500)
+            if (!isFullscreenBarsHidden) {
+                binding.tvMangaDetected.text = "${detection.imageCount} pages detected • Open Reader"
+                binding.mangaDetectedBanner.visibility = View.VISIBLE
+                handler.postDelayed({ binding.mangaDetectedBanner.visibility = View.GONE }, 4500)
+            }
         }
     }
 
@@ -970,18 +1036,23 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         }
 
         // Auto-hide top & bottom bars smoothly when scrolling down while reading!
+        // When hideButtonsCompletelyInFullscreen is ON, ONLY tapping the invisible corner brings them back!
         if (!store.settings.autoHideBarsOnScroll || isEditingUrl || isZapperActive || isManualFullscreen) return
         val dy = scrollY - oldScrollY
         if ((dy > 0 && scrollDeltaAccum < 0) || (dy < 0 && scrollDeltaAccum > 0)) {
             scrollDeltaAccum = 0
         }
         scrollDeltaAccum += dy
-        val hideThreshold = (70 * resources.displayMetrics.density).toInt()
-        val showThreshold = (110 * resources.displayMetrics.density).toInt()
-        if (scrollY > 140 && scrollDeltaAccum > hideThreshold && !isFullscreenBarsHidden) {
+        val hideThreshold = (60 * resources.displayMetrics.density).toInt()
+        val showThreshold = (140 * resources.displayMetrics.density).toInt()
+        if (scrollY > 120 && scrollDeltaAccum > hideThreshold && !isFullscreenBarsHidden) {
             setFullscreenBarsHidden(true, manual = false)
             scrollDeltaAccum = 0
-        } else if (!isBrowserAutoScrolling && (scrollY <= 80 || scrollDeltaAccum < -showThreshold) && isFullscreenBarsHidden) {
+        } else if (!store.settings.hideButtonsCompletelyInFullscreen &&
+            !isBrowserAutoScrolling &&
+            (scrollY <= 80 || scrollDeltaAccum < -showThreshold) &&
+            isFullscreenBarsHidden
+        ) {
             setFullscreenBarsHidden(false, manual = false)
             scrollDeltaAccum = 0
         }
@@ -1262,8 +1333,22 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         ) {
             store.settings.webtoonSeamlessFit = !store.settings.webtoonSeamlessFit
             store.saveSettings()
-            activeWebView?.evaluateJavascript(WebScripts.webtoonSeamlessFitJs(store.settings.webtoonSeamlessFit), null)
+            activeWebView?.evaluateJavascript(
+                WebScripts.webtoonSeamlessFitJs(store.settings.webtoonSeamlessFit, store.settings.eagerPreloadImages),
+                null
+            )
             Toast.makeText(this, "Seamless Fit: ${if (store.settings.webtoonSeamlessFit) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+        }
+        addMenuRow(
+            R.drawable.ic_zap,
+            "Fix Blank Gaps (Deep Clean Page)",
+            R.color.accent_manga
+        ) {
+            val wv = activeWebView ?: return@addMenuRow
+            wv.evaluateJavascript(WebScripts.DEEP_CLEAN_GAPS_JS) { raw ->
+                val n = raw?.trim()?.toIntOrNull() ?: 0
+                Toast.makeText(this, if (n > 0) "Collapsed $n empty gap boxes!" else "Page already clean!", Toast.LENGTH_SHORT).show()
+            }
         }
         addMenuRow(
             R.drawable.ic_invert,
@@ -1678,15 +1763,16 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             "Volume Keys Scroll Web Page: ${if (store.settings.browserVolumeKeysScroll) "ON" else "OFF"}",
             "Seamless Webtoon Fit (Collapse Gaps): ${if (store.settings.webtoonSeamlessFit) "ON" else "OFF"}",
             "Bottom Chapter Progress Bar: ${if (store.settings.showChapterProgressBar) "ON" else "OFF"}",
-            "Auto-Detect Manga Chapters: ${if (store.settings.autoDetectManga) "ON" else "OFF"}",
-            "Remember Reading Scroll Position: ${if (store.settings.autoRememberScroll) "ON" else "OFF"}",
+            "Hide ALL Buttons in Fullscreen: ${if (store.settings.hideButtonsCompletelyInFullscreen) "ON" else "OFF"}",
+            "Eager Panel Preload (Fewer Gaps): ${if (store.settings.eagerPreloadImages) "ON" else "OFF"}",
             "Restore Open Tabs on Restart: ${if (store.settings.restoreTabsOnStart) "ON" else "OFF"}",
             "Clear Browsing History & Cookies",
             "Clear Manga Image Cache",
-            "About KuroShield v1.1 (Local Only — No Sync)"
+            "About KuroShield v1.2 (Local Only — No Sync)"
         )
+        val sessionMins = ((System.currentTimeMillis() - sessionStartMs) / 60_000L).toInt()
         AlertDialog.Builder(this)
-            .setTitle("Settings")
+            .setTitle("Settings • Session: ${sessionMins}m")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> AlertDialog.Builder(this)
@@ -1702,7 +1788,10 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     5 -> {
                         store.settings.webtoonSeamlessFit = !store.settings.webtoonSeamlessFit
                         store.saveSettings()
-                        activeWebView?.evaluateJavascript(WebScripts.webtoonSeamlessFitJs(store.settings.webtoonSeamlessFit), null)
+                        activeWebView?.evaluateJavascript(
+                            WebScripts.webtoonSeamlessFitJs(store.settings.webtoonSeamlessFit, store.settings.eagerPreloadImages),
+                            null
+                        )
                     }
                     6 -> {
                         store.settings.showChapterProgressBar = !store.settings.showChapterProgressBar
@@ -1710,12 +1799,18 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         binding.readingProgressBar.visibility = if (store.settings.showChapterProgressBar && tabManager.currentTab?.isHome == false) View.VISIBLE else View.GONE
                     }
                     7 -> {
-                        store.settings.autoDetectManga = !store.settings.autoDetectManga
+                        store.settings.hideButtonsCompletelyInFullscreen = !store.settings.hideButtonsCompletelyInFullscreen
                         store.saveSettings()
+                        Toast.makeText(
+                            this,
+                            if (store.settings.hideButtonsCompletelyInFullscreen) "Pure Fullscreen ON — tap right corner for buttons" else "Show scroll buttons in fullscreen",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     8 -> {
-                        store.settings.autoRememberScroll = !store.settings.autoRememberScroll
+                        store.settings.eagerPreloadImages = !store.settings.eagerPreloadImages
                         store.saveSettings()
+                        Toast.makeText(this, "Eager Panel Preload: ${if (store.settings.eagerPreloadImages) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
                     9 -> {
                         store.settings.restoreTabsOnStart = !store.settings.restoreTabsOnStart
@@ -1733,8 +1828,8 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     12 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.1.0")
-                        .setMessage("Brave-style ad, tracker & popup blocker built on top of a true-fullscreen tabbed browser with a full native Manga Reader.\n\n• 3-finger tap anywhere to toggle smooth slow auto-scroll\n• ${adBlock.ruleCount} active blocking rules\n• ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no laptop sync).")
+                        .setTitle("KuroShield v1.2.0")
+                        .setMessage("Zero-UI fullscreen manga browser with Brave-style ad, tracker & popup blocking.\n\n• Tap the bottom-right or top-right corner in fullscreen to show buttons\n• 3-finger tap anywhere to toggle smooth auto-scroll\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no sync).")
                         .setPositiveButton("OK", null)
                         .show()
                 }
@@ -1789,6 +1884,42 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         stopBrowserAutoScroll()
         tabManager.destroyAll()
         super.onDestroy()
+    }
+
+    private data class ManhwaHub(
+        val title: String,
+        val subtitle: String,
+        val url: String,
+        val badge: String,
+        val color: Int
+    )
+
+    private inner class ManhwaHubAdapter(
+        private val items: List<ManhwaHub>,
+        private val onClick: (ManhwaHub) -> Unit
+    ) : RecyclerView.Adapter<ManhwaHubAdapter.VH>() {
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val initial: TextView = v.findViewById(R.id.tvHubInitial)
+            val badge: TextView = v.findViewById(R.id.tvHubBadge)
+            val title: TextView = v.findViewById(R.id.tvHubTitle)
+            val sub: TextView = v.findViewById(R.id.tvHubSubtitle)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_manhwa_hub, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val h = items[position]
+            holder.title.text = h.title
+            holder.sub.text = h.subtitle
+            holder.badge.text = h.badge
+            holder.initial.text = h.title.take(1).uppercase()
+            holder.initial.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 18f
+                setColor(h.color)
+            }
+            holder.itemView.setOnClickListener { onClick(h) }
+        }
     }
 
     // ---- RecyclerView Adapters ----

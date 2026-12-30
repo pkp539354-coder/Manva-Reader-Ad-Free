@@ -153,7 +153,7 @@ data class GlobalSettings(
     var keepScreenOn: Boolean = true,
     var tapZonesEnabled: Boolean = true,
     var autoScrollSpeed: Int = 4, // legacy integer speed for reader (1..15)
-    var autoScrollSpeedFloat: Float = 1.2f, // smooth slow speed multiplier (0.5f..10.0f)
+    var autoScrollSpeedFloat: Float = 1.5f, // calibrated: 1.0x = ~120 px/s (range 0.4f..10.0f)
     var dimmerAlpha: Float = 0f, // 0..0.75f
     var warmthAlpha: Float = 0f, // 0..0.45f
     var fullscreenEnabled: Boolean = true,
@@ -162,8 +162,12 @@ data class GlobalSettings(
     var browserVolumeKeysScroll: Boolean = true,
     var browserTapZoneScroll: Boolean = false,
     var webtoonSeamlessFit: Boolean = true,
+    var eagerPreloadImages: Boolean = true,
     var browserInvertColors: Boolean = false,
-    var showChapterProgressBar: Boolean = true,
+    var showChapterProgressBar: Boolean = false, // hidden in pure fullscreen by default!
+    var hideButtonsCompletelyInFullscreen: Boolean = true,
+    var manhwaCatalogVersion: Int = 0,
+    var scrollSpeedCalibratedV2: Boolean = false,
     var totalAdsBlocked: Long = 0L,
     var totalTrackersBlocked: Long = 0L,
     var totalPopupsBlocked: Long = 0L,
