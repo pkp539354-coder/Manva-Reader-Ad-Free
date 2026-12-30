@@ -1,0 +1,70 @@
+name: Build Windows EXE (YACReader Edition)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'GitHub Release tag for Windows binaries'
+        required: true
+        default: 'windows-v1.0.0'
+  push:
+    tags:
+      - 'windows-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Syntax check
+        run: npm run check
+
+      - name: Build Windows Setup & Portable EXE
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: List built artifacts
+        shell: bash
+        run: ls -lh dist/*.exe
+
+      - name: Upload to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          NOTES="## KuroShield for Windows PC (YACReader Edition)
+          - **KuroShield-Windows-Portable.exe**: No installation needed — just download and double-click!
+          - **KuroShield-Windows-1.0.0-nsis.exe**: Standard Windows installer with Desktop & Start Menu shortcuts.
+
+          ### Signature YACReader Features on ANY Live Website
+          - **Middle Mouse Button Magnifying Glass (Loupe):** Hold (or toggle) Middle Mouse or press \`M\` for a crisp zoomed loupe (scroll wheel adjusts \`1.5x\`–\`5.0x\`, \`Shift+M\` switches Circle/Rectangle, \`[\`/\`]\` resizes). Works over both high-res \`<img>\` panels and \`<canvas>\` readers!
+          - **Live Image Adjustments (\`I\`):** Brightness, Contrast, Saturation, Sepia, Warmth, Extra-Dark Dimmer, Sharpen, Night Invert (\`D\`), plus *Normal / Crisp Ink / Paper Sepia / Night Dark* presets.
+          - **Native Reader Overlay (\`Alt+R\`) + Local CBZ/ZIP/Folder Reader (\`Ctrl+O\`):** Webtoon Vertical, Manga RTL, Comic LTR, and **Double-Page Spread**.
+          - **Brave-Style Shields Ad Blocker:** 3,806 bundled ad, tracker & popunder rules, Element Zapper, seamless Webtoon ad-gap collapser, and live filter list updates.
+          - **Zero-UI Fullscreen (\`F\` / \`F11\`):** Move mouse to top edge or bottom-right corner to reveal controls.
+          - **100% Local Only:** No login, no cloud, no sync."
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "KuroShield Windows ${TAG} — YACReader Edition" --notes "$NOTES"
+          else
+            gh release edit "$TAG" --title "KuroShield Windows ${TAG} — YACReader Edition" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" dist/*.exe --clobber

@@ -1,0 +1,627 @@
+const HOME_URL = 'kuro://home';
+const $ = (id) => document.getElementById(id);
+
+let state = null;
+let toastTimer = null;
+let readerChapter = null;
+let readerPageIdx = 0;
+let rdLoupeActive = false;
+let rdLastX = 0;
+let rdLastY = 0;
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+}
+
+function fmtNum(n) {
+  n = Number(n || 0);
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return (n / 1000).toFixed(1) + 'k';
+  return (n / 1_000_000).toFixed(1) + 'M';
+}
+
+function activeTab() {
+  return state?.tabs?.find(t => t.id === state.activeTabId) || null;
+}
+
+function render() {
+  if (!state) return;
+  const tab = activeTab();
+  const isHome = !tab || tab.url === HOME_URL;
+
+  // Hide chrome in zero-UI fullscreen!
+  $('chrome').style.display = state.isFullscreen ? 'none' : '';
+  $('homeView').style.top = state.isFullscreen ? '0px' : '86px';
+
+  // Tab Strip
+  const tabList = $('tabList');
+  tabList.innerHTML = '';
+  state.tabs.forEach(t => {
+    const el = document.createElement('div');
+    el.className = 'tab' + (t.id === state.activeTabId ? ' active' : '') + (t.isPrivate ? ' private' : '') + (t.isManga ? ' manga' : '');
+    el.innerHTML = `<span class="tab-dot"></span><span class="tab-title"></span><button class="tab-close" title="Close tab">✕</button>`;
+    el.querySelector('.tab-title').textContent = t.title || 'New Tab';
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('tab-close')) return;
+      window.kuroUI.selectTab(t.id);
+    });
+    el.querySelector('.tab-close').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.kuroUI.closeTab(t.id);
+    });
+    tabList.appendChild(el);
+  });
+
+  $('btnUndoTab').style.display = state.closedTabsCount > 0 ? '' : 'none';
+
+  // Omnibox & nav buttons
+  if (document.activeElement !== $('urlInput')) {
+    $('urlInput').value = isHome ? '' : (tab?.url || '');
+  }
+  $('btnBack').disabled = isHome && !(tab?.meta?.canBack);
+  $('btnForward').disabled = !(tab?.meta?.canForward);
+  $('btnReload').textContent = tab?.meta?.loading ? '✕' : '↻';
+  $('urlBadge').textContent = tab?.isPrivate ? '🕵' : (tab?.url?.startsWith('https://') ? '🔒' : (isHome ? '🔎' : '⚠'));
+
+  const isBm = !isHome && state.bookmarks.some(b => b.url === tab?.url);
+  $('btnBookmark').textContent = isBm ? '★' : '☆';
+  $('btnBookmark').classList.toggle('bookmarked', isBm);
+
+  // Shields badge
+  const blocked = (tab?.stats?.ads || 0) + (tab?.stats?.trackers || 0) + (tab?.stats?.popups || 0);
+  $('btnShields').classList.toggle('off', !state.settings.globalShieldsEnabled);
+  if (blocked > 0 && !isHome && state.settings.globalShieldsEnabled) {
+    $('shieldCount').style.display = 'grid';
+    $('shieldCount').textContent = blocked > 99 ? '99+' : String(blocked);
+  } else {
+    $('shieldCount').style.display = 'none';
+  }
+
+  // Home View
+  $('homeView').classList.toggle('hidden', !isHome);
+  if (isHome) renderHome();
+}
+
+function renderHome() {
+  const s = state.settings;
+  $('statBlocked').textContent = fmtNum((s.totalAdsBlocked || 0) + (s.totalTrackersBlocked || 0));
+  $('statPopups').textContent = fmtNum(s.totalPopupsBlocked || 0);
+  $('statData').textContent = state.savedData || '0 KB';
+  $('statRules').textContent = fmtNum(state.ruleCount || 0);
+
+  // Continue Reading
+  const cont = $('continueSection');
+  const cg = $('continueGrid');
+  if (state.library?.length) {
+    cont.classList.remove('hidden');
+    cg.innerHTML = '';
+    state.library.slice(0, 8).forEach(m => {
+      const c = document.createElement('div');
+      c.className = 'cont-card';
+      c.innerHTML = `<div class="cont-title"></div><div class="cont-sub"></div>`;
+      c.querySelector('.cont-title').textContent = m.title;
+      c.querySelector('.cont-sub').textContent = m.totalPages > 0 ? `Page ${m.lastPageIndex + 1}/${m.totalPages}` : (m.lastChapterTitle || 'Resume reading');
+      c.onclick = () => window.kuroUI.navigate(m.lastReadUrl || m.sourceUrl);
+      cg.appendChild(c);
+    });
+  } else {
+    cont.classList.add('hidden');
+  }
+
+  // Hubs / Bookmarks
+  const hg = $('hubsGrid');
+  hg.innerHTML = '';
+  state.bookmarks.forEach(b => {
+    const c = document.createElement('div');
+    c.className = 'hub-card';
+    c.innerHTML = `
+      <div class="hub-top">
+        <div class="hub-ico" style="background:${b.color || '#FF5A1F'}">${(b.title || 'M')[0].toUpperCase()}</div>
+        <span class="hub-badge">${b.badge || 'SITE'}</span>
+      </div>
+      <div class="hub-title"></div>
+      <div class="hub-sub"></div>`;
+    c.querySelector('.hub-title').textContent = b.title;
+    c.querySelector('.hub-sub').textContent = b.subtitle || b.url;
+    c.onclick = () => window.kuroUI.navigate(b.url);
+    hg.appendChild(c);
+  });
+}
+
+// ---- Modals helper (hides WebContentsView cleanly so modal stays crisp on top!) ----
+async function openModal(title, builder) {
+  await window.kuroUI.setOverlayActive(true);
+  $('modalTitle').textContent = title;
+  const body = $('modalBody');
+  body.innerHTML = '';
+  builder(body);
+  $('modalBackdrop').classList.remove('hidden');
+}
+
+async function closeModal() {
+  $('modalBackdrop').classList.add('hidden');
+  if ($('readerOverlay').classList.contains('hidden')) {
+    await window.kuroUI.setOverlayActive(false);
+  }
+}
+
+$('modalClose').onclick = closeModal;
+$('modalBackdrop').addEventListener('click', (e) => { if (e.target === $('modalBackdrop')) closeModal(); });
+
+// ---- Shields Panel ----
+async function openShieldsPanel() {
+  const tab = activeTab();
+  const url = tab?.url || '';
+  const site = await window.kuroUI.getSiteShields(url);
+  openModal(`Shields — ${site.domain || 'Global Defaults'}`, (body) => {
+    const stats = tab?.stats || { ads: 0, trackers: 0, popups: 0 };
+    body.innerHTML = `
+      <div class="stats-row" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat-card"><strong class="ember">${stats.ads}</strong><span>Ads Blocked</span></div>
+        <div class="stat-card"><strong class="teal-txt">${stats.trackers}</strong><span>Trackers</span></div>
+        <div class="stat-card"><strong class="green">${stats.popups}</strong><span>Popups</span></div>
+      </div>
+      <div class="field-row"><label>Shields Enabled (Ad/Tracker Blocker)</label><input id="shOn" type="checkbox" ${site.shieldsEnabled ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Protection Level</label>
+        <select id="shLvl">
+          <option value="standard" ${site.blockLevel === 'standard' ? 'selected' : ''}>Standard</option>
+          <option value="aggressive" ${site.blockLevel === 'aggressive' ? 'selected' : ''}>Aggressive (Brave+)</option>
+        </select>
+      </div>
+      <div class="field-row"><label>Block Popups &amp; Redirects</label><input id="shPop" type="checkbox" ${site.blockPopups ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Cosmetic Ad Hiding &amp; Anti-Adblock Defuser</label><input id="shCos" type="checkbox" ${site.cosmeticFiltering ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Upgrade HTTP to HTTPS</label><input id="shHttps" type="checkbox" ${site.upgradeHttps ? 'checked' : ''} /></div>
+      <div class="btn-row">
+        <button id="shZap" class="secondary-btn">⚡ Zap Element (Click Ad)</button>
+        <button id="shClean" class="secondary-btn">🧹 Fix Blank Gaps</button>
+        <button id="shUpdate" class="primary-btn">↻ Update Filter Lists</button>
+      </div>
+      <div style="font-size:11.5px;color:var(--muted)">Active rules: ${fmtNum(state.ruleCount)} • Local data: ${state.dataDir}</div>
+    `;
+    const save = (patch) => site.domain
+      ? window.kuroUI.updateSiteShields(site.domain, patch)
+      : window.kuroUI.updateSettings(patch);
+    body.querySelector('#shOn').onchange = (e) => {
+      if (site.domain) save({ shieldsEnabled: e.target.checked });
+      else window.kuroUI.updateSettings({ globalShieldsEnabled: e.target.checked });
+    };
+    body.querySelector('#shLvl').onchange = (e) => save({ blockLevel: e.target.value });
+    body.querySelector('#shPop').onchange = (e) => save({ blockPopups: e.target.checked });
+    body.querySelector('#shCos').onchange = (e) => save({ cosmeticFiltering: e.target.checked });
+    body.querySelector('#shHttps').onchange = (e) => save({ upgradeHttps: e.target.checked });
+    body.querySelector('#shZap').onclick = () => { closeModal(); window.kuroUI.toggleZapper(); };
+    body.querySelector('#shClean').onclick = () => { closeModal(); window.kuroUI.deepCleanGaps(); };
+    body.querySelector('#shUpdate').onclick = async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Updating...';
+      const res = await window.kuroUI.updateFilterLists();
+      e.target.disabled = false; e.target.textContent = '↻ Update Filter Lists';
+      showToast(res.ok ? `Updated! ${res.count.toLocaleString()} rules active` : (res.error || 'Update failed'));
+    };
+  });
+}
+
+// ---- YACReader Image Adjustments & Magnifying Glass Panel ----
+function openAdjustmentsPanel() {
+  const s = state.settings;
+  openModal('YACReader Loupe & Image Adjustments (I)', (body) => {
+    body.innerHTML = `
+      <div style="font-size:12px;font-weight:700;color:var(--ember)">MAGNIFYING GLASS (MIDDLE MOUSE / M)</div>
+      <div class="field-row"><label>Enable Middle-Mouse Loupe</label><input id="lpOn" type="checkbox" ${s.loupeEnabled ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Middle-Mouse Mode</label>
+        <select id="lpMode">
+          <option value="hold" ${s.loupeMode === 'hold' ? 'selected' : ''}>Hold to Zoom (YACReader)</option>
+          <option value="toggle" ${s.loupeMode === 'toggle' ? 'selected' : ''}>Click to Toggle</option>
+        </select>
+      </div>
+      <div class="field-row"><label>Loupe Shape</label>
+        <select id="lpShape">
+          <option value="circle" ${s.loupeShape === 'circle' ? 'selected' : ''}>Circle</option>
+          <option value="rect" ${s.loupeShape === 'rect' ? 'selected' : ''}>Rectangle</option>
+        </select>
+      </div>
+      <div class="field-row"><label>Magnification</label><input id="lpZoom" type="range" min="1.5" max="5" step="0.25" value="${s.loupeZoom}" /><span id="lpZoomV" class="val-pill">${Number(s.loupeZoom).toFixed(2)}×</span></div>
+      <div class="field-row"><label>Loupe Size</label><input id="lpSize" type="range" min="160" max="520" step="20" value="${s.loupeSize}" /><span id="lpSizeV" class="val-pill">${s.loupeSize}px</span></div>
+
+      <hr style="border:none;border-top:1px solid var(--border)" />
+      <div style="font-size:12px;font-weight:700;color:var(--teal)">LIVE IMAGE ADJUSTMENTS</div>
+      <div class="btn-row">
+        <button id="preNormal" class="secondary-btn">Normal</button>
+        <button id="preInk" class="secondary-btn">Crisp Ink</button>
+        <button id="preSepia" class="secondary-btn">Paper Sepia</button>
+        <button id="preNight" class="secondary-btn">Night Dark</button>
+      </div>
+      <div class="field-row"><label>Brightness</label><input id="fBri" type="range" min="50" max="180" value="${s.imgBrightness}" /><span id="fBriV" class="val-pill">${s.imgBrightness}%</span></div>
+      <div class="field-row"><label>Contrast</label><input id="fCon" type="range" min="50" max="180" value="${s.imgContrast}" /><span id="fConV" class="val-pill">${s.imgContrast}%</span></div>
+      <div class="field-row"><label>Saturation</label><input id="fSat" type="range" min="0" max="200" value="${s.imgSaturation}" /><span id="fSatV" class="val-pill">${s.imgSaturation}%</span></div>
+      <div class="field-row"><label>Sepia Tone</label><input id="fSep" type="range" min="0" max="100" value="${s.imgSepia}" /><span id="fSepV" class="val-pill">${s.imgSepia}%</span></div>
+      <div class="field-row"><label>Blue-Light Warmth</label><input id="fWar" type="range" min="0" max="45" value="${s.imgWarmth}" /><span id="fWarV" class="val-pill">${s.imgWarmth}%</span></div>
+      <div class="field-row"><label>Extra Dark Dimmer</label><input id="fDim" type="range" min="0" max="70" value="${s.imgDimmer}" /><span id="fDimV" class="val-pill">${s.imgDimmer}%</span></div>
+      <div class="field-row"><label>Auto-Scroll Speed</label><input id="fSpd" type="range" min="0.4" max="8" step="0.2" value="${s.autoScrollSpeed}" /><span id="fSpdV" class="val-pill">${Number(s.autoScrollSpeed).toFixed(1)}×</span></div>
+      <div class="field-row"><label>Sharpen Low-Res Scans</label><input id="fShp" type="checkbox" ${s.imgSharpen ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Night Invert Colors (D)</label><input id="fInv" type="checkbox" ${s.imgInvert ? 'checked' : ''} /></div>
+      <div class="field-row"><label>Seamless Webtoon Fit (Collapse Gaps)</label><input id="fFit" type="checkbox" ${s.webtoonSeamlessFit ? 'checked' : ''} /></div>
+      <div class="btn-row"><button id="btnResetAdj" class="danger-btn">Reset Image Adjustments</button></div>
+    `;
+    const apply = (patch) => {
+      window.kuroUI.updateSettings(patch);
+      applyReaderFilterCss();
+    };
+    const bindRange = (id, vid, key, suffix = '%', isFloat = false) => {
+      const inp = body.querySelector(id);
+      const val = body.querySelector(vid);
+      inp.oninput = () => {
+        const v = isFloat ? parseFloat(inp.value) : parseInt(inp.value, 10);
+        val.textContent = (isFloat ? v.toFixed(1) : v) + suffix;
+        apply({ [key]: v });
+      };
+    };
+    body.querySelector('#lpOn').onchange = (e) => apply({ loupeEnabled: e.target.checked });
+    body.querySelector('#lpMode').onchange = (e) => apply({ loupeMode: e.target.value });
+    body.querySelector('#lpShape').onchange = (e) => apply({ loupeShape: e.target.value });
+    bindRange('#lpZoom', '#lpZoomV', 'loupeZoom', '×', true);
+    bindRange('#lpSize', '#lpSizeV', 'loupeSize', 'px');
+    bindRange('#fBri', '#fBriV', 'imgBrightness');
+    bindRange('#fCon', '#fConV', 'imgContrast');
+    bindRange('#fSat', '#fSatV', 'imgSaturation');
+    bindRange('#fSep', '#fSepV', 'imgSepia');
+    bindRange('#fWar', '#fWarV', 'imgWarmth');
+    bindRange('#fDim', '#fDimV', 'imgDimmer');
+    bindRange('#fSpd', '#fSpdV', 'autoScrollSpeed', '×', true);
+    body.querySelector('#fShp').onchange = (e) => apply({ imgSharpen: e.target.checked });
+    body.querySelector('#fInv').onchange = (e) => apply({ imgInvert: e.target.checked });
+    body.querySelector('#fFit').onchange = (e) => apply({ webtoonSeamlessFit: e.target.checked });
+
+    body.querySelector('#preNormal').onclick = async () => { await window.kuroUI.resetImageAdjustments(); openAdjustmentsPanel(); };
+    body.querySelector('#preInk').onclick = () => { apply({ imgBrightness: 104, imgContrast: 128, imgSaturation: 105, imgSharpen: true, imgInvert: false, imgSepia: 0 }); openAdjustmentsPanel(); };
+    body.querySelector('#preSepia').onclick = () => { apply({ imgBrightness: 98, imgContrast: 106, imgSepia: 38, imgWarmth: 20, imgInvert: false }); openAdjustmentsPanel(); };
+    body.querySelector('#preNight').onclick = () => { apply({ imgBrightness: 92, imgContrast: 112, imgInvert: true, imgDimmer: 18, imgWarmth: 12 }); openAdjustmentsPanel(); };
+    body.querySelector('#btnResetAdj').onclick = async () => { await window.kuroUI.resetImageAdjustments(); openAdjustmentsPanel(); };
+  });
+}
+
+function openLibraryPanel() {
+  openModal('Manga Library (Local Only)', (body) => {
+    const addBtn = document.createElement('button');
+    addBtn.className = 'primary-btn';
+    addBtn.textContent = '＋ Track Current Manga Page';
+    addBtn.onclick = () => { window.kuroUI.trackCurrentManga(); closeModal(); };
+    body.appendChild(addBtn);
+    if (!state.library.length) {
+      const p = document.createElement('p');
+      p.style.color = 'var(--muted)';
+      p.textContent = 'No manga tracked yet. Open any manga site and click Track!';
+      body.appendChild(p);
+      return;
+    }
+    state.library.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub"></div></div><button class="icon-btn del">🗑</button>`;
+      row.querySelector('.list-row-title').textContent = m.title;
+      row.querySelector('.list-row-sub').textContent = `${m.status || 'Reading'} • ${m.lastChapterTitle || m.lastReadUrl}`;
+      row.onclick = (e) => {
+        if (e.target.classList.contains('del')) return;
+        closeModal();
+        window.kuroUI.navigate(m.lastReadUrl || m.sourceUrl);
+      };
+      row.querySelector('.del').onclick = (e) => { e.stopPropagation(); window.kuroUI.removeMangaItem(m.id); setTimeout(openLibraryPanel, 120); };
+      body.appendChild(row);
+    });
+  });
+}
+
+function openHistoryPanel() {
+  openModal('Browsing History', (body) => {
+    const clr = document.createElement('button');
+    clr.className = 'danger-btn';
+    clr.textContent = 'Clear All History';
+    clr.onclick = () => { window.kuroUI.clearHistory(); closeModal(); };
+    body.appendChild(clr);
+    if (!state.history.length) {
+      const p = document.createElement('p'); p.style.color = 'var(--muted)'; p.textContent = 'No history yet.'; body.appendChild(p); return;
+    }
+    state.history.slice(0, 80).forEach(h => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub"></div></div><button class="icon-btn del">✕</button>`;
+      row.querySelector('.list-row-title').textContent = h.title;
+      row.querySelector('.list-row-sub').textContent = h.url;
+      row.onclick = (e) => { if (!e.target.classList.contains('del')) { closeModal(); window.kuroUI.navigate(h.url); } };
+      row.querySelector('.del').onclick = (e) => { e.stopPropagation(); window.kuroUI.removeHistoryItem(h.url); setTimeout(openHistoryPanel, 120); };
+      body.appendChild(row);
+    });
+  });
+}
+
+function openBookmarksPanel() {
+  openModal('Bookmarks & Manhwa Sites', (body) => {
+    state.bookmarks.forEach(b => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub"></div></div><button class="icon-btn del">✕</button>`;
+      row.querySelector('.list-row-title').textContent = b.title;
+      row.querySelector('.list-row-sub').textContent = b.url;
+      row.onclick = (e) => { if (!e.target.classList.contains('del')) { closeModal(); window.kuroUI.navigate(b.url); } };
+      row.querySelector('.del').onclick = (e) => { e.stopPropagation(); window.kuroUI.removeBookmark(b.url); setTimeout(openBookmarksPanel, 120); };
+      body.appendChild(row);
+    });
+  });
+}
+
+function openMenuPanel() {
+  openModal('KuroShield Menu & Tools', (body) => {
+    body.innerHTML = `
+      <div class="btn-row">
+        <button id="mCbz" class="primary-btn">Open Local CBZ / ZIP</button>
+        <button id="mFld" class="secondary-btn">Open Image Folder</button>
+        <button id="mReader" class="secondary-btn">📖 Web Reader Mode</button>
+      </div>
+      <div class="btn-row">
+        <button id="mPrevCh" class="secondary-btn">‹ Prev Chapter (P)</button>
+        <button id="mNextCh" class="secondary-btn">Next Chapter (N) ›</button>
+        <button id="mZoomOut" class="secondary-btn">Zoom −</button>
+        <button id="mZoom0" class="secondary-btn">100%</button>
+        <button id="mZoomIn" class="secondary-btn">Zoom +</button>
+      </div>
+      <div class="btn-row">
+        <button id="mHist" class="secondary-btn">History</button>
+        <button id="mBm" class="secondary-btn">Bookmarks</button>
+        <button id="mLib" class="secondary-btn">Library</button>
+        <button id="mKeys" class="secondary-btn">Shortcuts (?)</button>
+        <button id="mClear" class="danger-btn">Clear Browsing Data</button>
+      </div>
+      <div class="field-row"><label>Search Engine</label>
+        <select id="mSearch">
+          <option value="brave" ${state.settings.searchEngine === 'brave' ? 'selected' : ''}>Brave Search</option>
+          <option value="duckduckgo" ${state.settings.searchEngine === 'duckduckgo' ? 'selected' : ''}>DuckDuckGo</option>
+          <option value="google" ${state.settings.searchEngine === 'google' ? 'selected' : ''}>Google</option>
+          <option value="bing" ${state.settings.searchEngine === 'bing' ? 'selected' : ''}>Bing</option>
+        </select>
+      </div>
+      <div class="field-row"><label>Restore Open Tabs on Restart</label><input id="mRest" type="checkbox" ${state.settings.restoreTabsOnStart ? 'checked' : ''} /></div>
+    `;
+    body.querySelector('#mCbz').onclick = () => { closeModal(); window.kuroUI.openLocalArchive(); };
+    body.querySelector('#mFld').onclick = () => { closeModal(); window.kuroUI.openLocalFolder(); };
+    body.querySelector('#mReader').onclick = () => { closeModal(); window.kuroUI.extractChapter(); };
+    body.querySelector('#mPrevCh').onclick = () => { closeModal(); window.kuroUI.jumpChapter('prev'); };
+    body.querySelector('#mNextCh').onclick = () => { closeModal(); window.kuroUI.jumpChapter('next'); };
+    body.querySelector('#mZoomOut').onclick = () => window.kuroUI.pageZoom(-0.15);
+    body.querySelector('#mZoom0').onclick = () => window.kuroUI.pageZoomReset();
+    body.querySelector('#mZoomIn').onclick = () => window.kuroUI.pageZoom(0.15);
+    body.querySelector('#mHist').onclick = openHistoryPanel;
+    body.querySelector('#mBm').onclick = openBookmarksPanel;
+    body.querySelector('#mLib').onclick = openLibraryPanel;
+    body.querySelector('#mKeys').onclick = openShortcutsPanel;
+    body.querySelector('#mClear').onclick = () => { window.kuroUI.clearBrowsingData(); closeModal(); };
+    body.querySelector('#mSearch').onchange = (e) => window.kuroUI.updateSettings({ searchEngine: e.target.value });
+    body.querySelector('#mRest').onchange = (e) => window.kuroUI.updateSettings({ restoreTabsOnStart: e.target.checked });
+  });
+}
+
+function openShortcutsPanel() {
+  openModal('Keyboard & Mouse Shortcuts (YACReader)', (body) => {
+    const items = [
+      ['Middle Mouse (Hold/Click)', 'Loupe Zoom'],
+      ['Wheel (while Loupe open)', 'Zoom 1.5×–5×'],
+      ['M / Shift+M', 'Loupe / Shape'],
+      ['[ / ]', 'Loupe Size'],
+      ['I', 'Image Adjustments'],
+      ['S', 'Auto-Scroll'],
+      ['D', 'Night Invert'],
+      ['F / F11', 'Zero-UI Fullscreen'],
+      ['Alt + R', 'Reader Mode'],
+      ['N / P', 'Next / Prev Chapter'],
+      ['J / K', 'Scroll Down / Up'],
+      ['Ctrl + T / W / L / F', 'Tab / Close / URL / Find']
+    ];
+    const grid = document.createElement('div');
+    grid.className = 'shortcuts-grid';
+    items.forEach(([k, v]) => {
+      const el = document.createElement('div');
+      el.className = 'shortcut-item';
+      el.innerHTML = `<kbd>${k}</kbd><span>${v}</span>`;
+      grid.appendChild(el);
+    });
+    body.appendChild(grid);
+  });
+}
+
+// ---- Native YACReader-Style Reader Overlay (Web Chapters + Local CBZ/ZIP/Folder) ----
+function applyReaderFilterCss() {
+  const s = state?.settings;
+  if (!s) return;
+  const parts = [];
+  if (s.imgBrightness !== 100) parts.push(`brightness(${s.imgBrightness}%)`);
+  if (s.imgContrast !== 100) parts.push(`contrast(${s.imgContrast}%)`);
+  if (s.imgSaturation !== 100) parts.push(`saturate(${s.imgSaturation}%)`);
+  if (s.imgSepia > 0) parts.push(`sepia(${s.imgSepia}%)`);
+  if (s.imgInvert) parts.push('invert(0.92) hue-rotate(180deg)');
+  $('readerStage').style.filter = parts.join(' ') || 'none';
+}
+
+function openReader(chapter) {
+  readerChapter = chapter;
+  readerPageIdx = 0;
+  $('rdMangaTitle').textContent = chapter.mangaTitle || 'Manga Reader';
+  $('rdChapterTitle').textContent = chapter.chapterTitle || '';
+  $('rdMode').value = state?.settings?.readerMode || 'webtoon';
+  $('rdPrevCh').disabled = !chapter.prevChapterUrl;
+  $('rdNextCh').disabled = !chapter.nextChapterUrl;
+  $('rdSlider').max = Math.max(0, chapter.imageUrls.length - 1);
+  $('readerOverlay').classList.remove('hidden');
+  applyReaderFilterCss();
+  renderReaderStage();
+}
+
+function renderReaderStage() {
+  if (!readerChapter) return;
+  const stage = $('readerStage');
+  const mode = $('rdMode').value;
+  const urls = readerChapter.imageUrls;
+  stage.innerHTML = '';
+  stage.className = '';
+  if (mode === 'webtoon') {
+    stage.classList.add('webtoon');
+    urls.forEach(u => {
+      const img = document.createElement('img');
+      img.src = u;
+      stage.appendChild(img);
+    });
+  } else if (mode === 'spread') {
+    stage.classList.add('spread');
+    const a = document.createElement('img'); a.src = urls[readerPageIdx] || '';
+    const b = document.createElement('img'); b.src = urls[readerPageIdx + 1] || '';
+    stage.appendChild(a);
+    if (urls[readerPageIdx + 1]) stage.appendChild(b);
+  } else {
+    stage.classList.add('single');
+    const img = document.createElement('img');
+    img.src = urls[readerPageIdx] || '';
+    stage.appendChild(img);
+  }
+  $('rdSlider').value = readerPageIdx;
+  $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${urls.length}`;
+}
+
+function rdStep(delta) {
+  if (!readerChapter) return;
+  const mode = $('rdMode').value;
+  const step = mode === 'spread' ? 2 : 1;
+  readerPageIdx = Math.max(0, Math.min(readerChapter.imageUrls.length - 1, readerPageIdx + delta * step));
+  renderReaderStage();
+}
+
+$('rdClose').onclick = () => { $('readerOverlay').classList.add('hidden'); rdLoupeActive = false; $('rdLoupeEl').classList.add('hidden'); window.kuroUI.setOverlayActive(false); };
+$('rdMode').onchange = (e) => { window.kuroUI.updateSettings({ readerMode: e.target.value }); renderReaderStage(); };
+$('rdPrevPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? 1 : -1);
+$('rdNextPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? -1 : 1);
+$('rdSlider').oninput = (e) => { readerPageIdx = parseInt(e.target.value, 10); renderReaderStage(); };
+$('rdPrevCh').onclick = () => { if (readerChapter?.prevChapterUrl) { $('rdClose').click(); window.kuroUI.navigate(readerChapter.prevChapterUrl); } };
+$('rdNextCh').onclick = () => { if (readerChapter?.nextChapterUrl) { $('rdClose').click(); window.kuroUI.navigate(readerChapter.nextChapterUrl); } };
+$('rdAdjust').onclick = openAdjustmentsPanel;
+$('rdTrack').onclick = () => { window.kuroUI.trackCurrentManga(); };
+$('rdLoupe').onclick = () => {
+  rdLoupeActive = !rdLoupeActive;
+  $('rdLoupeEl').classList.toggle('hidden', !rdLoupeActive);
+};
+
+// Middle-mouse YACReader loupe inside Reader Overlay too!
+function updateReaderLoupe(x, y) {
+  if (!rdLoupeActive) return;
+  const el = $('rdLoupeEl');
+  const imgOut = $('rdLoupeImg');
+  const sz = state?.settings?.loupeSize || 280;
+  const zoom = state?.settings?.loupeZoom || 2.5;
+  el.style.width = sz + 'px';
+  el.style.height = (state?.settings?.loupeShape === 'rect' ? Math.round(sz * 0.68) : sz) + 'px';
+  el.style.borderRadius = state?.settings?.loupeShape === 'circle' ? '50%' : '14px';
+  el.style.left = (x - sz / 2) + 'px';
+  el.style.top = (y - parseFloat(el.style.height) / 2) + 'px';
+  $('rdLoupeBadge').textContent = `${Number(zoom).toFixed(1)}×`;
+
+  el.classList.add('hidden');
+  const target = document.elementFromPoint(x, y);
+  el.classList.remove('hidden');
+  if (target && target.tagName === 'IMG') {
+    const r = target.getBoundingClientRect();
+    imgOut.src = target.src;
+    imgOut.style.width = (r.width * zoom) + 'px';
+    imgOut.style.height = (r.height * zoom) + 'px';
+    imgOut.style.left = (sz / 2 - (x - r.left) * zoom) + 'px';
+    imgOut.style.top = (parseFloat(el.style.height) / 2 - (y - r.top) * zoom) + 'px';
+  }
+}
+
+$('readerStage').addEventListener('mousedown', (e) => {
+  if (e.button === 1) { e.preventDefault(); rdLoupeActive = true; $('rdLoupeEl').classList.remove('hidden'); updateReaderLoupe(e.clientX, e.clientY); }
+});
+$('readerStage').addEventListener('mouseup', (e) => {
+  if (e.button === 1 && state?.settings?.loupeMode === 'hold') { rdLoupeActive = false; $('rdLoupeEl').classList.add('hidden'); }
+});
+$('readerStage').addEventListener('mousemove', (e) => { rdLastX = e.clientX; rdLastY = e.clientY; if (rdLoupeActive) updateReaderLoupe(e.clientX, e.clientY); });
+$('readerStage').addEventListener('wheel', (e) => {
+  if (rdLoupeActive) {
+    e.preventDefault();
+    const next = Math.max(1.4, Math.min(5.0, (state.settings.loupeZoom || 2.5) + (e.deltaY < 0 ? 0.25 : -0.25)));
+    state.settings.loupeZoom = next;
+    window.kuroUI.updateSettings({ loupeZoom: next });
+    updateReaderLoupe(rdLastX, rdLastY);
+  }
+}, { passive: false });
+
+// ---- Wire Toolbar Buttons ----
+$('btnNewTab').onclick = () => window.kuroUI.createTab(HOME_URL, false);
+$('btnNewPrivate').onclick = () => window.kuroUI.createTab(HOME_URL, true);
+$('btnUndoTab').onclick = () => window.kuroUI.undoCloseTab();
+$('btnBack').onclick = () => window.kuroUI.goBack();
+$('btnForward').onclick = () => window.kuroUI.goForward();
+$('btnReload').onclick = () => { const t = activeTab(); if (t?.meta?.loading) window.kuroUI.stop(); else window.kuroUI.reload(); };
+$('btnHome').onclick = () => window.kuroUI.navigate(HOME_URL);
+$('btnBookmark').onclick = () => { const t = activeTab(); if (t && t.url !== HOME_URL) window.kuroUI.toggleBookmark(t.title, t.url); };
+$('btnLoupe').onclick = () => window.kuroUI.toggleLoupe();
+$('btnAdjust').onclick = openAdjustmentsPanel;
+$('btnAutoScroll').onclick = () => window.kuroUI.toggleAutoScroll();
+$('btnReader').onclick = () => window.kuroUI.extractChapter();
+$('btnFullscreen').onclick = () => window.kuroUI.toggleFullscreen();
+$('btnShields').onclick = openShieldsPanel;
+$('btnLibrary').onclick = openLibraryPanel;
+$('btnMenu').onclick = openMenuPanel;
+
+$('btnMin').onclick = () => window.kuroUI.winMinimize();
+$('btnMax').onclick = () => window.kuroUI.winMaximize();
+$('btnClose').onclick = () => window.kuroUI.winClose();
+
+$('homeOpenCbz').onclick = () => window.kuroUI.openLocalArchive();
+$('homeOpenFolder').onclick = () => window.kuroUI.openLocalFolder();
+$('btnSeeLibrary').onclick = openLibraryPanel;
+$('homeBtnHistory').onclick = openHistoryPanel;
+$('homeBtnBookmarks').onclick = openBookmarksPanel;
+$('homeBtnShields').onclick = openShieldsPanel;
+$('homeBtnShortcuts').onclick = openShortcutsPanel;
+
+$('urlForm').onsubmit = (e) => {
+  e.preventDefault();
+  const val = $('urlInput').value.trim();
+  if (val) window.kuroUI.navigate(val);
+  $('urlInput').blur();
+};
+
+// Find bar
+$('findInput').oninput = (e) => window.kuroUI.findInPage(e.target.value);
+$('findNext').onclick = () => window.kuroUI.findInPage($('findInput').value, { findNext: true, forward: true });
+$('findPrev').onclick = () => window.kuroUI.findInPage($('findInput').value, { findNext: true, forward: false });
+$('findClose').onclick = () => { $('findBar').classList.add('hidden'); window.kuroUI.stopFind(); };
+
+// Global keyboard shortcuts when browser chrome/home has focus
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'o') { e.preventDefault(); window.kuroUI.openLocalArchive(); }
+  if (e.key === 'F11') { e.preventDefault(); window.kuroUI.toggleFullscreen(); }
+  if (e.key === 'F1') { e.preventDefault(); openShortcutsPanel(); }
+  if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); window.kuroUI.createTab(HOME_URL, false); }
+  if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); $('urlInput').focus(); $('urlInput').select(); }
+  if (!$('readerOverlay').classList.contains('hidden')) {
+    if (e.key === 'ArrowRight' || e.key === 'd') rdStep($('rdMode').value === 'rtl' ? -1 : 1);
+    if (e.key === 'ArrowLeft' || e.key === 'a') rdStep($('rdMode').value === 'rtl' ? 1 : -1);
+    if (e.key === 'Escape') $('rdClose').click();
+  }
+});
+
+// Events from main process
+window.kuroUI.onEvent((channel, payload) => {
+  if (channel === 'state:updated') { state = payload; render(); }
+  else if (channel === 'toast') showToast(payload);
+  else if (channel === 'reader:open') openReader(payload);
+  else if (channel === 'find:result') $('findCount').textContent = `${payload.activeMatchOrdinal}/${payload.matches}`;
+  else if (channel === 'shortcut:triggered') {
+    if (payload === 'adjustments') openAdjustmentsPanel();
+    else if (payload === 'help') openShortcutsPanel();
+    else if (payload === 'focusUrl') { $('urlInput').focus(); $('urlInput').select(); }
+    else if (payload === 'find') { $('findBar').classList.remove('hidden'); $('findInput').focus(); }
+  }
+});
+
+window.kuroUI.getState().then(s => { state = s; render(); });

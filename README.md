@@ -21,6 +21,18 @@ An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup 
 3. If prompted, allow **Install from unknown sources** for your browser/Files app.
 4. Open **KuroShield**!
 
+## Windows PC Download (YACReader Edition)
+
+- **Portable EXE (no install, just double-click):** [KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-Portable.exe)
+- **Windows Setup Installer:** [KuroShield-Windows-1.0.0-nsis.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/windows-v1.0.0/KuroShield-Windows-1.0.0-nsis.exe)
+- **Release Page:** [windows-v1.0.0](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/windows-v1.0.0)
+
+Built with **YACReader features layered right over ANY live website** (plus local `.cbz` / `.zip` / image folder reading):
+- **Middle Mouse Button Magnifying Glass (Loupe)** — hold/toggle, scroll wheel zooms `1.5×`–`5.0×`, `Shift+M` switches Circle/Rectangle, `[`/`]` resizes, works over both high-res `<img>` and `<canvas>` readers!
+- **Live Image Adjustments (`I`)** — Brightness, Contrast, Saturation, Sepia, Warmth, Extra-Dark Dimmer, Sharpen, Night Invert (`D`), and presets (*Normal / Crisp Ink / Paper Sepia / Night Dark*)
+- **Double-Page Spread, Webtoon, RTL & LTR Reader (`Alt+R`)** + **Local CBZ / ZIP / Folder (`Ctrl+O`)**
+- **Brave-Style Shields** (3,806 bundled rules, Element Zapper, ad-gap collapser, live list updates), **Zero-UI Fullscreen (`F` / `F11`)**, **Smooth Auto-Scroll (`S`)**, and **100% local-only storage**!
+
 ## Features
 
 - **Inbuilt Tabbed Browser**

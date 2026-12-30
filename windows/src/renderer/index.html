@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' file: http: https: data:;" />
+  <title>KuroShield — Manva Reader Ad-Free (PC)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Custom Frameless Chrome (hidden automatically in Fullscreen!) -->
+  <header id="chrome">
+    <!-- Tab Strip + Window Controls -->
+    <div id="tabBar" class="drag-region">
+      <div id="brandPill" class="no-drag" title="KuroShield Windows">
+        <span class="brand-dot"></span>KuroShield
+      </div>
+      <div id="tabList" class="no-drag"></div>
+      <button id="btnNewTab" class="icon-btn no-drag" title="New Tab (Ctrl+T)">＋</button>
+      <button id="btnNewPrivate" class="icon-btn no-drag private-accent" title="Private Tab">🕵</button>
+      <button id="btnUndoTab" class="icon-btn no-drag" title="Reopen Closed Tab" style="display:none">↺</button>
+      <div class="win-controls no-drag">
+        <button id="btnMin" class="win-btn" title="Minimize">─</button>
+        <button id="btnMax" class="win-btn" title="Maximize">□</button>
+        <button id="btnClose" class="win-btn close" title="Close">✕</button>
+      </div>
+    </div>
+
+    <!-- Navigation + Omnibox + YACReader Tools Toolbar -->
+    <div id="navBar">
+      <button id="btnBack" class="icon-btn" title="Back">←</button>
+      <button id="btnForward" class="icon-btn" title="Forward">→</button>
+      <button id="btnReload" class="icon-btn" title="Reload">↻</button>
+      <button id="btnHome" class="icon-btn" title="Home">⌂</button>
+
+      <form id="urlForm" autocomplete="off">
+        <span id="urlBadge" title="Security">🔒</span>
+        <input id="urlInput" type="text" placeholder="Search privately or enter manga / manhwa website URL..." spellcheck="false" />
+        <button id="btnBookmark" type="button" class="inline-btn" title="Bookmark Page">☆</button>
+      </form>
+
+      <button id="btnLoupe" class="tool-btn" title="YACReader Magnifying Glass (Middle Mouse / M)">🔍</button>
+      <button id="btnAdjust" class="tool-btn" title="YACReader Image Adjustments (I)">◐</button>
+      <button id="btnAutoScroll" class="tool-btn" title="Smooth Auto-Scroll (S)">⇅</button>
+      <button id="btnReader" class="tool-btn teal" title="Reader Mode: Web Chapter (Alt+R)">📖</button>
+      <button id="btnFullscreen" class="tool-btn" title="Zero-UI Fullscreen (F / F11)">⛶</button>
+
+      <button id="btnShields" class="shields-btn" title="Brave-Style Shields Ad Blocker">
+        <span class="shield-icon">🛡</span>
+        <span id="shieldCount" class="shield-badge" style="display:none">0</span>
+      </button>
+
+      <button id="btnLibrary" class="tool-btn" title="Manga Library">📚</button>
+      <button id="btnMenu" class="tool-btn" title="Menu & Tools">⋮</button>
+    </div>
+  </header>
+
+  <!-- Find in Page Bar -->
+  <div id="findBar" class="hidden">
+    <input id="findInput" type="text" placeholder="Find in page..." />
+    <span id="findCount">0/0</span>
+    <button id="findPrev" class="icon-btn">‹</button>
+    <button id="findNext" class="icon-btn">›</button>
+    <button id="findClose" class="icon-btn">✕</button>
+  </div>
+
+  <!-- Native Home / New Tab Dashboard -->
+  <main id="homeView">
+    <div class="home-inner">
+      <div class="home-hero">
+        <div>
+          <h1>KuroShield <span class="tag-pc">Windows • YACReader Edition</span></h1>
+          <p>Brave-style ad-free browser + YACReader middle-mouse magnifying glass, live image adjustments, double-page spread &amp; local CBZ/ZIP reader. 100% local — zero sync.</p>
+        </div>
+        <div class="hero-actions">
+          <button id="homeOpenCbz" class="primary-btn">Open CBZ / ZIP</button>
+          <button id="homeOpenFolder" class="secondary-btn">Open Image Folder</button>
+        </div>
+      </div>
+
+      <!-- Shields Stats -->
+      <div class="stats-row">
+        <div class="stat-card"><strong id="statBlocked" class="ember">0</strong><span>Ads &amp; Trackers Blocked</span></div>
+        <div class="stat-card"><strong id="statPopups" class="teal-txt">0</strong><span>Popups Stopped</span></div>
+        <div class="stat-card"><strong id="statData" class="green">0 KB</strong><span>Bandwidth Saved</span></div>
+        <div class="stat-card"><strong id="statRules">3,700+</strong><span>Active Shield Rules</span></div>
+      </div>
+
+      <!-- YACReader Shortcut Strip -->
+      <div class="tips-bar">
+        <span><kbd>Middle Mouse</kbd> / <kbd>M</kbd> Magnifying Glass</span>
+        <span><kbd>Wheel + Loupe</kbd> Zoom 1.5×–5×</span>
+        <span><kbd>Shift+M</kbd> Circle/Rect</span>
+        <span><kbd>I</kbd> Image Filters</span>
+        <span><kbd>S</kbd> Auto-Scroll</span>
+        <span><kbd>F</kbd> Fullscreen</span>
+        <span><kbd>?</kbd> All Shortcuts</span>
+      </div>
+
+      <!-- Continue Reading -->
+      <section id="continueSection" class="hidden">
+        <div class="sec-head">
+          <h2>Continue Reading</h2>
+          <button id="btnSeeLibrary" class="link-btn">Library ›</button>
+        </div>
+        <div id="continueGrid" class="continue-row"></div>
+      </section>
+
+      <!-- Verified Free Manhwa & Webtoon Hubs -->
+      <section>
+        <div class="sec-head">
+          <h2>Free Manhwa &amp; Manga Sites</h2>
+          <span class="verified-pill">● Verified Live</span>
+        </div>
+        <div id="hubsGrid" class="hubs-grid"></div>
+      </section>
+
+      <!-- Quick Utility Row -->
+      <div class="quick-tools">
+        <button id="homeBtnHistory" class="secondary-btn">🕘 History</button>
+        <button id="homeBtnBookmarks" class="secondary-btn">★ Bookmarks</button>
+        <button id="homeBtnShields" class="secondary-btn">🛡 Shields &amp; Filter Lists</button>
+        <button id="homeBtnShortcuts" class="secondary-btn">⌨ Shortcuts Cheat Sheet</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Slide-out Panels / Modals -->
+  <div id="modalBackdrop" class="hidden">
+    <div id="modalBox" class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Panel</h3>
+        <button id="modalClose" class="icon-btn">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- YACReader-Style Native Reader Overlay (Web Chapters + Local CBZ/ZIP/Folder!) -->
+  <div id="readerOverlay" class="hidden">
+    <div id="readerTop">
+      <button id="rdClose" class="icon-btn">← Exit</button>
+      <div class="rd-titles">
+        <div id="rdMangaTitle">Manga</div>
+        <div id="rdChapterTitle">Chapter</div>
+      </div>
+      <select id="rdMode" title="Reading Mode">
+        <option value="webtoon">Webtoon (Vertical)</option>
+        <option value="rtl">Manga (RTL)</option>
+        <option value="ltr">Comic (LTR)</option>
+        <option value="spread">Double-Page Spread</option>
+      </select>
+      <button id="rdLoupe" class="tool-btn" title="Middle-Mouse Loupe (M)">🔍</button>
+      <button id="rdAdjust" class="tool-btn" title="Image Adjustments (I)">◐</button>
+      <button id="rdTrack" class="secondary-btn">Save to Library</button>
+    </div>
+    <div id="readerStage"></div>
+    <div id="readerBottom">
+      <button id="rdPrevCh" class="secondary-btn">‹ Prev Ch.</button>
+      <button id="rdPrevPage" class="icon-btn">◀</button>
+      <span id="rdPageInfo">1 / 1</span>
+      <input id="rdSlider" type="range" min="0" max="0" value="0" />
+      <button id="rdNextPage" class="icon-btn">▶</button>
+      <button id="rdNextCh" class="secondary-btn">Next Ch. ›</button>
+    </div>
+    <!-- Loupe for Reader Mode -->
+    <div id="rdLoupeEl" class="hidden">
+      <img id="rdLoupeImg" alt="" />
+      <span id="rdLoupeBadge">2.5×</span>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
