@@ -91,10 +91,36 @@ class LocalStore {
   _write(name, data) {
     try {
       const f = this._file(name);
+      const text = JSON.stringify(data, null, 2);
       const tmp = f + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmp, f);
+      try {
+        fs.writeFileSync(tmp, text, 'utf8');
+        fs.renameSync(tmp, f);
+      } catch {
+        // Windows Defender / indexer can briefly lock target; fall back to direct write
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+        fs.writeFileSync(f, text, 'utf8');
+      }
     } catch {}
+  }
+
+  _writeDebounced(name, fn) {
+    if (!this._timers) this._timers = {};
+    clearTimeout(this._timers[name]);
+    this._timers[name] = setTimeout(() => {
+      try { this._write(name, fn()); } catch {}
+    }, 350);
+  }
+
+  flushAll() {
+    if (this._timers) {
+      Object.values(this._timers).forEach(t => clearTimeout(t));
+      this._timers = {};
+    }
+    this._write('settings.json', this.settings);
+    this._write('tabs.json', this.tabs.filter(t => !t.isPrivate));
+    this._write('history.json', this.history.slice(0, 800));
+    this._write('scroll_positions.json', this.scrollPositions);
   }
 
   domainOf(url) {
@@ -107,14 +133,14 @@ class LocalStore {
     }
   }
 
-  saveSettings() { this._write('settings.json', this.settings); }
+  saveSettings() { this._writeDebounced('settings.json', () => this.settings); }
   saveBookmarks() { this._write('bookmarks.json', this.bookmarks); }
-  saveHistory() { this._write('history.json', this.history.slice(0, 800)); }
+  saveHistory() { this._writeDebounced('history.json', () => this.history.slice(0, 800)); }
   saveLibrary() { this._write('library.json', this.library); }
-  saveTabs() { this._write('tabs.json', this.tabs.filter(t => !t.isPrivate)); }
+  saveTabs() { this._writeDebounced('tabs.json', () => this.tabs.filter(t => !t.isPrivate)); }
   saveClosedTabs() { this._write('closed_tabs.json', this.closedTabs.slice(0, 25)); }
   saveSiteShields() { this._write('site_shields.json', this.siteShields); }
-  saveScrollPositions() { this._write('scroll_positions.json', this.scrollPositions); }
+  saveScrollPositions() { this._writeDebounced('scroll_positions.json', () => this.scrollPositions); }
   saveCustomDomains() {
     this._write('custom_blocked.json', this.customBlocked);
     this._write('custom_allowed.json', this.customAllowed);

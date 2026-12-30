@@ -1,11 +1,40 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, session, dialog, shell } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 const { LocalStore, HOME_URL } = require('./store');
 const { AdBlockEngine } = require('./adblock');
 const { openLocalArchive, openLocalFolder } = require('./comicArchive');
 
-const CHROME_HEIGHT = 86; // title+tab bar (38px) + nav/address bar (48px)
+// Safe GPU / sandbox flags for Windows 10/11 portable & unsigned builds
+app.commandLine.appendSwitch('disable-gpu-sandbox');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+
+let crashLogPath = '';
+let startMarkerPath = '';
+function logCrash(label, err) {
+  try {
+    if (!crashLogPath) crashLogPath = path.join(app.getPath('userData'), 'crash.log');
+    fs.mkdirSync(path.dirname(crashLogPath), { recursive: true });
+    const msg = `[${new Date().toISOString()}] ${label}: ${err?.stack || err}\n`;
+    fs.appendFileSync(crashLogPath, msg, 'utf8');
+  } catch {}
+}
+
+function clearStartMarker() {
+  try {
+    if (startMarkerPath && fs.existsSync(startMarkerPath)) fs.unlinkSync(startMarkerPath);
+  } catch {}
+}
+
+process.on('uncaughtException', (err) => {
+  logCrash('uncaughtException', err);
+});
+process.on('unhandledRejection', (err) => {
+  logCrash('unhandledRejection', err);
+});
+
+const CHROME_HEIGHT = 86;
 const SEARCH_URLS = {
   brave: 'https://search.brave.com/search?q=',
   duckduckgo: 'https://duckduckgo.com/?q=',
@@ -16,23 +45,40 @@ const SEARCH_URLS = {
 let mainWin = null;
 let store = null;
 let adBlock = null;
-let views = new Map(); // tabId -> WebContentsView
-let tabStats = new Map(); // tabId -> { ads, trackers, popups, upgraded }
-let tabMeta = new Map(); // tabId -> { canBack, canForward, loading, isHome }
+const views = new Map(); // tabId -> WebContentsView
+const wcIdToTabId = new Map(); // webContents.id -> tabId (O(1) lookup for webRequest!)
+const tabStats = new Map(); // tabId -> { ads, trackers, popups, upgraded }
+const tabMeta = new Map(); // tabId -> { canBack, canForward, loading }
 let activeTabId = null;
 let isFullscreen = false;
 let overlayActive = false;
 let privateSessionConfigured = false;
 let lastCornerRevealAt = 0;
+let emitTimer = null;
+let uiReady = false;
+let lastCaptureMs = 0;
+
+function safeWC(view) {
+  try {
+    if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
+    return view.webContents;
+  } catch {
+    return null;
+  }
+}
 
 function sendUI(channel, payload) {
-  if (mainWin && !mainWin.isDestroyed()) {
-    mainWin.webContents.send(channel, payload);
+  try {
+    if (mainWin && !mainWin.isDestroyed() && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
+      mainWin.webContents.send(channel, payload);
+    }
+  } catch (e) {
+    logCrash('sendUI', e);
   }
 }
 
 function getSearchUrl(input) {
-  const raw = (input || '').trim();
+  const raw = String(input || '').trim();
   if (!raw) return HOME_URL;
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('file://') || raw.startsWith('kuro://')) {
     return raw;
@@ -45,7 +91,7 @@ function getSearchUrl(input) {
 }
 
 function getTab(id) {
-  return store.tabs.find(t => t.id === id);
+  return store.tabs.find(t => t.id === id) || null;
 }
 
 function getActiveTab() {
@@ -53,7 +99,7 @@ function getActiveTab() {
 }
 
 function getActiveView() {
-  return activeTabId ? views.get(activeTabId) : null;
+  return activeTabId ? (views.get(activeTabId) || null) : null;
 }
 
 function statsFor(id) {
@@ -61,103 +107,143 @@ function statsFor(id) {
   return tabStats.get(id);
 }
 
-function emitState() {
+function buildState() {
   const tabs = store.tabs.map(t => ({
     ...t,
     stats: statsFor(t.id),
     meta: tabMeta.get(t.id) || { canBack: false, canForward: false, loading: false }
   }));
-  sendUI('state:updated', {
+  return {
     tabs,
     activeTabId,
     isFullscreen,
     settings: store.settings,
     bookmarks: store.bookmarks,
     library: store.library,
-    history: store.history.slice(0, 200),
+    history: store.history.slice(0, 150),
     closedTabsCount: store.closedTabs.length,
     ruleCount: adBlock.ruleCount,
     savedData: adBlock.formatSavedData(
       store.settings.totalAdsBlocked + store.settings.totalTrackersBlocked + store.settings.totalPopupsBlocked
     ),
     dataDir: store.dir
-  });
+  };
+}
+
+// Debounced emitState prevents the 500x/sec webRequest IPC storm that caused crashes on Windows!
+function scheduleEmitState(immediate = false) {
+  if (!uiReady || !mainWin || mainWin.isDestroyed()) return;
+  if (immediate) {
+    clearTimeout(emitTimer);
+    emitTimer = null;
+    sendUI('state:updated', buildState());
+    return;
+  }
+  if (emitTimer) return;
+  emitTimer = setTimeout(() => {
+    emitTimer = null;
+    if (uiReady && mainWin && !mainWin.isDestroyed()) {
+      sendUI('state:updated', buildState());
+    }
+  }, 180);
 }
 
 function layoutActiveView() {
-  if (!mainWin || mainWin.isDestroyed()) return;
-  const tab = getActiveTab();
-  const bounds = mainWin.getContentBounds();
-  const top = isFullscreen ? 0 : CHROME_HEIGHT;
+  try {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    const tab = getActiveTab();
+    const bounds = mainWin.getContentBounds();
+    const top = isFullscreen ? 0 : CHROME_HEIGHT;
 
-  for (const [id, v] of views.entries()) {
-    const shouldShow = !overlayActive && tab && id === tab.id && tab.url !== HOME_URL;
-    if (shouldShow) {
-      v.setVisible(true);
-      v.setBounds({ x: 0, y: top, width: bounds.width, height: Math.max(0, bounds.height - top) });
-    } else {
-      v.setVisible(false);
+    for (const [id, v] of views.entries()) {
+      if (!safeWC(v)) continue;
+      const shouldShow = !overlayActive && tab && id === tab.id && tab.url !== HOME_URL;
+      if (shouldShow) {
+        v.setVisible(true);
+        v.setBounds({
+          x: 0,
+          y: top,
+          width: Math.max(100, bounds.width),
+          height: Math.max(100, bounds.height - top)
+        });
+      } else {
+        v.setVisible(false);
+      }
     }
+  } catch (e) {
+    logCrash('layoutActiveView', e);
   }
 }
 
-function pushConfigToView(view, tabUrl) {
-  if (!view || view.webContents.isDestroyed()) return;
-  const site = store.getShieldsFor(tabUrl);
-  view.webContents.send('page:applyConfig', {
-    ...store.settings,
-    cosmeticFiltering: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering,
-    antiAdblockDefuse: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.antiAdblockDefuse,
-    blockPopups: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.blockPopups,
-    customHideSelectors: site.customHideSelectors || [],
-    easyListSelectors: adBlock.cosmeticRules || []
-  });
+function pushConfigToView(view, tabUrl, includeCosmeticBundle = false) {
+  const wc = safeWC(view);
+  if (!wc) return;
+  try {
+    const site = store.getShieldsFor(tabUrl);
+    if (includeCosmeticBundle) {
+      wc.send('page:initCosmetic', adBlock.cosmeticRules || []);
+    }
+    wc.send('page:applyConfig', {
+      ...store.settings,
+      cosmeticFiltering: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering,
+      antiAdblockDefuse: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.antiAdblockDefuse,
+      blockPopups: store.settings.globalShieldsEnabled && site.shieldsEnabled && site.blockPopups,
+      customHideSelectors: site.customHideSelectors || []
+    });
+  } catch (e) {
+    logCrash('pushConfigToView', e);
+  }
 }
 
 function pushConfigToAllViews() {
   for (const t of store.tabs) {
     const v = views.get(t.id);
-    if (v) pushConfigToView(v, t.url);
+    if (v) pushConfigToView(v, t.url, false);
   }
 }
 
 function configureShieldsOnSession(sess, isPrivate = false) {
-  sess.webRequest.onBeforeRequest((details, callback) => {
-    if (details.resourceType === 'mainFrame') {
-      return callback({ cancel: false });
-    }
-    const pageUrl = details.referrer || '';
-    const res = adBlock.shouldBlock(details.url, pageUrl);
-    if (res.blocked) {
-      // Find matching tab by webContentsId
-      const wcId = details.webContentsId;
-      for (const [tid, v] of views.entries()) {
-        if (!v.webContents.isDestroyed() && v.webContents.id === wcId) {
-          const st = statsFor(tid);
-          if (res.reason === 'tracker') { st.trackers++; store.settings.totalTrackersBlocked++; }
-          else if (res.reason === 'popup') { st.popups++; store.settings.totalPopupsBlocked++; }
-          else { st.ads++; store.settings.totalAdsBlocked++; }
-          emitState();
-          break;
+  try {
+    sess.webRequest.onBeforeRequest((details, callback) => {
+      try {
+        if (!details || details.resourceType === 'mainFrame' || !details.url) {
+          return callback({ cancel: false });
         }
+        const res = adBlock.shouldBlock(details.url, details.referrer || '');
+        if (res.blocked) {
+          const tid = wcIdToTabId.get(details.webContentsId);
+          if (tid) {
+            const st = statsFor(tid);
+            if (res.reason === 'tracker') { st.trackers++; store.settings.totalTrackersBlocked++; }
+            else if (res.reason === 'popup') { st.popups++; store.settings.totalPopupsBlocked++; }
+            else { st.ads++; store.settings.totalAdsBlocked++; }
+            store.saveSettings();
+            scheduleEmitState(false);
+          }
+          return callback({ cancel: true });
+        }
+      } catch (e) {
+        logCrash('onBeforeRequest', e);
       }
-      return callback({ cancel: true });
-    }
-    return callback({ cancel: false });
-  });
+      return callback({ cancel: false });
+    });
 
-  if (isPrivate) {
-    // Strip cookies on exit for private partition
-    sess.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    if (isPrivate) {
+      sess.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    }
+  } catch (e) {
+    logCrash('configureShieldsOnSession', e);
   }
 }
 
 function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
+  if (!mainWin || mainWin.isDestroyed()) return null;
   const id = crypto.randomUUID();
+  const safeUrl = String(url || HOME_URL);
   const tab = {
     id,
-    url: url || HOME_URL,
-    title: url === HOME_URL ? (isPrivate ? 'Private Tab' : 'New Tab') : url,
+    url: safeUrl,
+    title: safeUrl === HOME_URL ? (isPrivate ? 'Private Tab' : 'New Tab') : safeUrl,
     isPrivate: !!isPrivate,
     isManga: false
   };
@@ -169,82 +255,105 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
     configureShieldsOnSession(session.fromPartition('kuro-private'), true);
   }
 
-  const view = new WebContentsView({
-    webPreferences: {
-      preload: path.join(__dirname, '..', 'preload', 'page-preload.js'),
-      contextIsolation: false,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: false,
-      partition: isPrivate ? 'kuro-private' : undefined
-    }
-  });
-  view.setBackgroundColor('#0e0e13');
-  mainWin.contentView.addChildView(view);
-  views.set(id, view);
+  let view;
+  try {
+    view = new WebContentsView({
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'preload', 'page-preload.js'),
+        contextIsolation: false,
+        nodeIntegration: false,
+        sandbox: false,
+        spellcheck: false,
+        partition: isPrivate ? 'kuro-private' : undefined
+      }
+    });
+    view.setBackgroundColor('#0e0e13');
+    mainWin.contentView.addChildView(view);
+  } catch (e) {
+    logCrash('createTab.view', e);
+    return tab;
+  }
 
   const wc = view.webContents;
+  views.set(id, view);
+  wcIdToTabId.set(wc.id, id);
 
-  // Brave-style popup blocker
-  wc.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (adBlock.isPopupBlocked(targetUrl, tab.url)) {
-      const st = statsFor(id);
-      st.popups++;
-      store.settings.totalPopupsBlocked++;
-      sendUI('toast', 'Blocked popup/ad redirect');
-      emitState();
-      return { action: 'deny' };
+  wc.on('render-process-gone', (_e, details) => {
+    logCrash('render-process-gone', JSON.stringify(details));
+    if (details.reason !== 'clean-exit') {
+      sendUI('toast', 'Tab recovered from crash — reloading');
+      try { if (!wc.isDestroyed() && tab.url !== HOME_URL) wc.loadURL(tab.url).catch(() => {}); } catch {}
     }
-    if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
-      createTab(targetUrl, tab.isPrivate, true);
+  });
+
+  wc.setWindowOpenHandler(({ url: targetUrl }) => {
+    try {
+      if (adBlock.isPopupBlocked(targetUrl, tab.url)) {
+        const st = statsFor(id);
+        st.popups++;
+        store.settings.totalPopupsBlocked++;
+        store.saveSettings();
+        scheduleEmitState(false);
+        return { action: 'deny' };
+      }
+      if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
+        createTab(targetUrl, tab.isPrivate, true);
+      }
+    } catch (e) {
+      logCrash('setWindowOpenHandler', e);
     }
     return { action: 'deny' };
   });
 
-  // HTTPS Upgrade
   wc.on('will-navigate', (e, targetUrl) => {
-    const site = store.getShieldsFor(targetUrl);
-    if (targetUrl.startsWith('http://') && store.settings.globalShieldsEnabled && site.shieldsEnabled && site.upgradeHttps) {
-      try {
+    try {
+      const site = store.getShieldsFor(targetUrl);
+      if (targetUrl.startsWith('http://') && store.settings.globalShieldsEnabled && site.shieldsEnabled && site.upgradeHttps) {
         const h = new URL(targetUrl).hostname;
         if (h !== 'localhost' && !h.startsWith('127.') && !h.startsWith('192.168.')) {
           e.preventDefault();
-          const st = statsFor(id);
-          st.upgraded++;
+          statsFor(id).upgraded++;
           store.settings.totalHttpsUpgrades++;
-          wc.loadURL(targetUrl.replace(/^http:\/\//i, 'https://'));
+          wc.loadURL(targetUrl.replace(/^http:\/\//i, 'https://')).catch(() => {});
         }
-      } catch {}
-    }
+      }
+    } catch {}
   });
 
   wc.on('did-start-loading', () => {
     const m = tabMeta.get(id) || {};
     m.loading = true;
     tabMeta.set(id, m);
-    emitState();
+    scheduleEmitState(false);
   });
 
   wc.on('did-stop-loading', () => {
+    if (wc.isDestroyed()) return;
     const m = tabMeta.get(id) || {};
     m.loading = false;
     m.canBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
     m.canForward = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward();
     tabMeta.set(id, m);
-    pushConfigToView(view, tab.url);
-    emitState();
+    pushConfigToView(view, tab.url, true);
+    scheduleEmitState(false);
+  });
+
+  wc.on('did-fail-load', (_e, code, desc, validatedUrl, isMainFrame) => {
+    if (isMainFrame && code !== -3) { // -3 is ERR_ABORTED (normal on redirect/stop)
+      logCrash('did-fail-load', `${code} ${desc} ${validatedUrl}`);
+    }
   });
 
   wc.on('page-title-updated', (_e, title) => {
     if (tab.url !== HOME_URL && title) {
       tab.title = title;
       if (!tab.isPrivate) store.saveTabs();
-      emitState();
+      scheduleEmitState(false);
     }
   });
 
   const onNav = (_e, navUrl) => {
-    if (!navUrl || navUrl.startsWith('about:blank')) return;
+    if (!navUrl || navUrl.startsWith('about:blank') || wc.isDestroyed()) return;
     if (navUrl !== tab.url) {
       tabStats.set(id, { ads: 0, trackers: 0, popups: 0, upgraded: 0 });
     }
@@ -257,17 +366,15 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
       store.addHistory(navUrl, tab.title || navUrl, tab.isManga);
       store.saveTabs();
     }
-    pushConfigToView(view, navUrl);
-    emitState();
+    pushConfigToView(view, navUrl, false);
+    scheduleEmitState(false);
   };
   wc.on('did-navigate', onNav);
   wc.on('did-navigate-in-page', onNav);
 
-  wc.on('found-in-page', (_e, result) => {
-    sendUI('find:result', result);
-  });
+  wc.on('found-in-page', (_e, result) => sendUI('find:result', result));
 
-  if (tab.url !== HOME_URL) {
+  if (tab.url !== HOME_URL && (tab.url.startsWith('http://') || tab.url.startsWith('https://') || tab.url.startsWith('file://'))) {
     wc.loadURL(tab.url).catch(() => {});
   }
   if (!isPrivate) store.saveTabs();
@@ -275,7 +382,7 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
     activeTabId = id;
     layoutActiveView();
   }
-  emitState();
+  scheduleEmitState(true);
   return tab;
 }
 
@@ -284,11 +391,12 @@ function selectTab(id) {
   if (!tab) return;
   activeTabId = id;
   const v = views.get(id);
-  if (v && tab.url !== HOME_URL && v.webContents.getURL() === '') {
-    v.webContents.loadURL(tab.url).catch(() => {});
+  const wc = safeWC(v);
+  if (wc && tab.url !== HOME_URL && wc.getURL() === '') {
+    wc.loadURL(tab.url).catch(() => {});
   }
   layoutActiveView();
-  emitState();
+  scheduleEmitState(true);
 }
 
 function closeTab(id) {
@@ -300,13 +408,19 @@ function closeTab(id) {
     store.saveClosedTabs();
   }
   const v = views.get(id);
-  if (v) {
-    mainWin.contentView.removeChildView(v);
-    if (!v.webContents.isDestroyed()) v.webContents.close();
-    views.delete(id);
-  }
+  views.delete(id);
   tabStats.delete(id);
   tabMeta.delete(id);
+  if (v) {
+    const wc = safeWC(v);
+    if (wc) wcIdToTabId.delete(wc.id);
+    try {
+      if (mainWin && !mainWin.isDestroyed()) mainWin.contentView.removeChildView(v);
+    } catch {}
+    setImmediate(() => {
+      try { if (wc && !wc.isDestroyed()) wc.close(); } catch {}
+    });
+  }
   store.saveTabs();
 
   if (store.tabs.length === 0) {
@@ -317,139 +431,95 @@ function closeTab(id) {
     activeTabId = store.tabs[Math.min(idx, store.tabs.length - 1)].id;
   }
   layoutActiveView();
-  emitState();
+  scheduleEmitState(true);
 }
 
 function setFullscreenState(force) {
+  if (!mainWin || mainWin.isDestroyed()) return;
   isFullscreen = typeof force === 'boolean' ? force : !isFullscreen;
-  mainWin.setFullScreen(isFullscreen);
+  try { mainWin.setFullScreen(isFullscreen); } catch {}
   layoutActiveView();
   sendUI('fullscreen:changed', isFullscreen);
   if (isFullscreen) {
     sendUI('toast', 'Fullscreen • Move mouse to top or bottom-right corner (or press F / Esc) for controls');
   }
-  emitState();
+  scheduleEmitState(true);
 }
 
 function setupIpc() {
   ipcMain.handle('app:getState', () => {
-    const tabs = store.tabs.map(t => ({
-      ...t,
-      stats: statsFor(t.id),
-      meta: tabMeta.get(t.id) || { canBack: false, canForward: false, loading: false }
-    }));
-    return {
-      tabs,
-      activeTabId,
-      isFullscreen,
-      settings: store.settings,
-      bookmarks: store.bookmarks,
-      library: store.library,
-      history: store.history.slice(0, 200),
-      closedTabsCount: store.closedTabs.length,
-      ruleCount: adBlock.ruleCount,
-      savedData: adBlock.formatSavedData(
-        store.settings.totalAdsBlocked + store.settings.totalTrackersBlocked + store.settings.totalPopupsBlocked
-      ),
-      dataDir: store.dir
-    };
+    uiReady = true;
+    return buildState();
   });
-
   ipcMain.handle('tab:create', (_e, { url, isPrivate }) => createTab(url || HOME_URL, !!isPrivate, true));
   ipcMain.handle('tab:select', (_e, id) => { selectTab(id); });
   ipcMain.handle('tab:close', (_e, id) => { closeTab(id); });
   ipcMain.handle('tab:undoClose', () => {
     const item = store.closedTabs.shift();
-    if (item) {
-      store.saveClosedTabs();
-      createTab(item.url || HOME_URL, false, true);
-    }
+    if (item) { store.saveClosedTabs(); createTab(item.url || HOME_URL, false, true); }
   });
   ipcMain.handle('tab:navigate', (_e, input) => {
     const tab = getActiveTab();
     if (!tab) return;
     const url = getSearchUrl(input);
     tab.url = url;
-    if (url === HOME_URL) {
-      tab.title = tab.isPrivate ? 'Private Tab' : 'New Tab';
-    } else {
-      const v = views.get(tab.id);
-      if (v) v.webContents.loadURL(url).catch(() => {});
+    if (url === HOME_URL) tab.title = tab.isPrivate ? 'Private Tab' : 'New Tab';
+    else {
+      const wc = safeWC(views.get(tab.id));
+      if (wc) wc.loadURL(url).catch(() => {});
     }
     if (!tab.isPrivate) store.saveTabs();
     layoutActiveView();
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('tab:back', () => {
-    const v = getActiveView();
-    if (!v) return;
-    const canBack = v.webContents.navigationHistory ? v.webContents.navigationHistory.canGoBack() : v.webContents.canGoBack();
-    if (canBack) v.webContents.goBack();
+    const wc = safeWC(getActiveView());
+    if (!wc) return;
+    const canBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
+    if (canBack) wc.goBack();
     else {
       const tab = getActiveTab();
-      if (tab && tab.url !== HOME_URL) {
-        tab.url = HOME_URL;
-        tab.title = 'New Tab';
-        layoutActiveView();
-        emitState();
-      }
+      if (tab && tab.url !== HOME_URL) { tab.url = HOME_URL; tab.title = 'New Tab'; layoutActiveView(); scheduleEmitState(true); }
     }
   });
   ipcMain.handle('tab:forward', () => {
-    const v = getActiveView();
-    if (!v) return;
-    const canFwd = v.webContents.navigationHistory ? v.webContents.navigationHistory.canGoForward() : v.webContents.canGoForward();
-    if (canFwd) v.webContents.goForward();
+    const wc = safeWC(getActiveView());
+    if (!wc) return;
+    const canFwd = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward();
+    if (canFwd) wc.goForward();
   });
-  ipcMain.handle('tab:reload', () => {
-    const v = getActiveView();
-    if (v) v.webContents.reload();
-  });
-  ipcMain.handle('tab:stop', () => {
-    const v = getActiveView();
-    if (v) v.webContents.stop();
-  });
+  ipcMain.handle('tab:reload', () => { safeWC(getActiveView())?.reload(); });
+  ipcMain.handle('tab:stop', () => { safeWC(getActiveView())?.stop(); });
   ipcMain.handle('tab:find', (_e, { text, opts }) => {
-    const v = getActiveView();
-    if (v && text) v.webContents.findInPage(text, opts || {});
+    const wc = safeWC(getActiveView());
+    if (wc && text) wc.findInPage(text, opts || {});
   });
-  ipcMain.handle('tab:stopFind', () => {
-    const v = getActiveView();
-    if (v) v.webContents.stopFindInPage('clearSelection');
-  });
+  ipcMain.handle('tab:stopFind', () => { safeWC(getActiveView())?.stopFindInPage('clearSelection'); });
 
-  // Shields
   ipcMain.handle('shields:get', (_e, url) => store.getShieldsFor(url || getActiveTab()?.url || ''));
   ipcMain.handle('shields:update', (_e, { domain, patch }) => {
     const res = store.updateSiteShield(domain, patch);
     pushConfigToAllViews();
-    emitState();
+    scheduleEmitState(true);
     return res;
   });
-  ipcMain.handle('shields:zapper', () => {
-    const v = getActiveView();
-    if (v) v.webContents.send('page:enableZapper');
-  });
+  ipcMain.handle('shields:zapper', () => { safeWC(getActiveView())?.send('page:enableZapper'); });
   ipcMain.handle('shields:updateLists', async () => {
     try {
       const count = await adBlock.updateFilterLists();
-      emitState();
+      scheduleEmitState(true);
       return { ok: true, count };
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
-  ipcMain.handle('page:deepClean', () => {
-    const v = getActiveView();
-    if (v) v.webContents.send('page:deepClean');
-  });
+  ipcMain.handle('page:deepClean', () => { safeWC(getActiveView())?.send('page:deepClean'); });
 
-  // YACReader & Settings
   ipcMain.handle('settings:update', (_e, patch) => {
     store.settings = { ...store.settings, ...patch };
     store.saveSettings();
     pushConfigToAllViews();
-    emitState();
+    scheduleEmitState(true);
     return store.settings;
   });
   ipcMain.handle('settings:resetImage', () => {
@@ -459,60 +529,49 @@ function setupIpc() {
     });
     store.saveSettings();
     pushConfigToAllViews();
-    emitState();
+    scheduleEmitState(true);
     return store.settings;
   });
-  ipcMain.handle('page:toggleAutoScroll', () => {
-    const v = getActiveView();
-    if (v) v.webContents.send('page:toggleAutoScroll');
-  });
-  ipcMain.handle('page:toggleLoupe', () => {
-    const v = getActiveView();
-    if (v) v.webContents.send('page:toggleLoupe');
-  });
+  ipcMain.handle('page:toggleAutoScroll', () => { safeWC(getActiveView())?.send('page:toggleAutoScroll'); });
+  ipcMain.handle('page:toggleLoupe', () => { safeWC(getActiveView())?.send('page:toggleLoupe'); });
   ipcMain.handle('page:zoom', (_e, delta) => {
-    const v = getActiveView();
-    if (!v) return 1;
-    const cur = v.webContents.getZoomFactor();
-    const next = Math.max(0.4, Math.min(3.0, Math.round((cur + delta) * 100) / 100));
-    v.webContents.setZoomFactor(next);
+    const wc = safeWC(getActiveView());
+    if (!wc) return 1;
+    const next = Math.max(0.4, Math.min(3.0, Math.round((wc.getZoomFactor() + delta) * 100) / 100));
+    wc.setZoomFactor(next);
     sendUI('toast', `Zoom: ${Math.round(next * 100)}%`);
     return next;
   });
   ipcMain.handle('page:zoomReset', () => {
-    const v = getActiveView();
-    if (v) v.webContents.setZoomFactor(1.0);
+    const wc = safeWC(getActiveView());
+    if (wc) wc.setZoomFactor(1.0);
     sendUI('toast', 'Zoom: 100%');
     return 1;
   });
-  ipcMain.handle('page:jumpChapter', (_e, dir) => {
-    const v = getActiveView();
-    if (v) v.webContents.send('page:jumpChapter', dir);
-  });
+  ipcMain.handle('page:jumpChapter', (_e, dir) => { safeWC(getActiveView())?.send('page:jumpChapter', dir); });
   ipcMain.handle('window:toggleFullscreen', (_e, force) => setFullscreenState(force));
-  ipcMain.handle('window:setOverlayActive', (_e, active) => {
-    overlayActive = !!active;
-    layoutActiveView();
-  });
+  ipcMain.handle('window:setOverlayActive', (_e, active) => { overlayActive = !!active; layoutActiveView(); });
 
-  // Live capturePage fallback for YACReader Middle-Mouse Loupe over <canvas> / text
   ipcMain.handle('loupe:capturePage', async (event) => {
+    const now = Date.now();
+    if (now - lastCaptureMs < 140) return '';
+    lastCaptureMs = now;
     try {
+      if (event.sender.isDestroyed() || event.sender.isLoading()) return '';
       const img = await event.sender.capturePage();
-      return img.toDataURL();
+      return img.isEmpty() ? '' : img.toDataURL();
     } catch {
       return '';
     }
   });
 
-  // Reader Mode extraction & Local Comic Archive Reader (.cbz / .zip / folder)
   ipcMain.handle('reader:extract', () => {
-    const v = getActiveView();
-    if (!v || getActiveTab()?.url === HOME_URL) {
+    const wc = safeWC(getActiveView());
+    if (!wc || getActiveTab()?.url === HOME_URL) {
       sendUI('toast', 'Open a manga chapter webpage first (or press Ctrl+O for local CBZ/ZIP)');
       return;
     }
-    v.webContents.send('page:extractChapter');
+    wc.send('page:extractChapter');
   });
   ipcMain.handle('comic:openArchive', async () => {
     const res = await dialog.showOpenDialog(mainWin, {
@@ -527,10 +586,7 @@ function setupIpc() {
       layoutActiveView();
       sendUI('reader:open', chapter);
       return { ok: true };
-    } catch (e) {
-      sendUI('toast', e.message);
-      return { ok: false, error: e.message };
-    }
+    } catch (e) { sendUI('toast', e.message); return { ok: false, error: e.message }; }
   });
   ipcMain.handle('comic:openFolder', async () => {
     const res = await dialog.showOpenDialog(mainWin, {
@@ -544,30 +600,26 @@ function setupIpc() {
       layoutActiveView();
       sendUI('reader:open', chapter);
       return { ok: true };
-    } catch (e) {
-      sendUI('toast', e.message);
-      return { ok: false, error: e.message };
-    }
+    } catch (e) { sendUI('toast', e.message); return { ok: false, error: e.message }; }
   });
 
-  // Bookmarks / Library / History
   ipcMain.handle('bookmark:toggle', (_e, { title, url }) => {
     const idx = store.bookmarks.findIndex(b => b.url === url);
     if (idx >= 0) store.bookmarks.splice(idx, 1);
     else store.bookmarks.unshift({ title: title || store.domainOf(url), url, badge: 'SAVED', subtitle: store.domainOf(url), color: '#FF5A1F' });
     store.saveBookmarks();
-    emitState();
+    scheduleEmitState(true);
     return idx < 0;
   });
   ipcMain.handle('bookmark:add', (_e, bm) => {
     store.bookmarks.unshift({ ...bm, url: getSearchUrl(bm.url), badge: bm.badge || 'SAVED', color: bm.color || '#FF5A1F' });
     store.saveBookmarks();
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('bookmark:remove', (_e, url) => {
     store.bookmarks = store.bookmarks.filter(b => b.url !== url);
     store.saveBookmarks();
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('library:trackCurrent', () => {
     const tab = getActiveTab();
@@ -576,49 +628,51 @@ function setupIpc() {
     store.upsertLibrary({ title: tab.title, sourceUrl: tab.url, lastReadUrl: tab.url, lastChapterTitle: tab.title });
     store.saveTabs();
     sendUI('toast', 'Added to Manga Library!');
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('library:update', (_e, { id, patch }) => {
     const item = store.library.find(m => m.id === id);
-    if (item) { Object.assign(item, patch); store.saveLibrary(); emitState(); }
+    if (item) { Object.assign(item, patch); store.saveLibrary(); scheduleEmitState(true); }
   });
   ipcMain.handle('library:remove', (_e, id) => {
     store.library = store.library.filter(m => m.id !== id);
     store.saveLibrary();
-    emitState();
+    scheduleEmitState(true);
   });
-  ipcMain.handle('history:clear', () => { store.history = []; store.saveHistory(); emitState(); });
+  ipcMain.handle('history:clear', () => { store.history = []; store.saveHistory(); scheduleEmitState(true); });
   ipcMain.handle('history:remove', (_e, url) => {
     store.history = store.history.filter(h => h.url !== url);
     store.saveHistory();
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('data:clearBrowsing', async () => {
     store.history = [];
     store.scrollPositions = {};
     store.saveHistory();
     store.saveScrollPositions();
-    await session.defaultSession.clearStorageData();
+    try { await session.defaultSession.clearStorageData(); } catch {}
     sendUI('toast', 'Cleared local history, scroll positions & cookies');
-    emitState();
+    scheduleEmitState(true);
   });
   ipcMain.handle('app:openExternal', (_e, url) => shell.openExternal(url));
 
-  // Window buttons
-  ipcMain.handle('win:minimize', () => mainWin.minimize());
-  ipcMain.handle('win:maximize', () => { if (mainWin.isMaximized()) mainWin.unmaximize(); else mainWin.maximize(); });
-  ipcMain.handle('win:close', () => mainWin.close());
+  ipcMain.handle('win:minimize', () => { if (mainWin && !mainWin.isDestroyed()) mainWin.minimize(); });
+  ipcMain.handle('win:maximize', () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (mainWin.isMaximized()) mainWin.unmaximize(); else mainWin.maximize();
+  });
+  ipcMain.handle('win:close', () => { if (mainWin && !mainWin.isDestroyed()) mainWin.close(); });
 
-  // Messages from page-preload.js
   ipcMain.on('page:ready', (e, url) => {
-    const savedY = store.getScrollPosition(url);
-    if (savedY > 120) e.sender.send('page:restoreScroll', savedY);
-    for (const [tid, v] of views.entries()) {
-      if (v.webContents === e.sender) {
-        pushConfigToView(v, url);
-        break;
+    try {
+      const savedY = store.getScrollPosition(url);
+      if (savedY > 120 && !e.sender.isDestroyed()) e.sender.send('page:restoreScroll', savedY);
+      const tid = wcIdToTabId.get(e.sender.id);
+      if (tid) {
+        const v = views.get(tid);
+        if (v) pushConfigToView(v, url, true);
       }
-    }
+    } catch (err) { logCrash('page:ready', err); }
   });
   ipcMain.on('page:scrollSave', (_e, { url, y }) => store.setScrollPosition(url, y));
   ipcMain.on('page:toast', (_e, msg) => sendUI('toast', msg));
@@ -629,7 +683,7 @@ function setupIpc() {
   ipcMain.on('settings:silentPatch', (_e, patch) => {
     store.settings = { ...store.settings, ...patch };
     store.saveSettings();
-    emitState();
+    scheduleEmitState(false);
   });
   ipcMain.on('corner:hotzone', () => {
     if (isFullscreen && Date.now() - lastCornerRevealAt > 900) {
@@ -642,15 +696,13 @@ function setupIpc() {
     else if (name === 'escape' && isFullscreen) setFullscreenState(false);
     else if (name === 'newTab') createTab(HOME_URL, false, true);
     else if (name === 'closeTab' && activeTabId) closeTab(activeTabId);
-    else if (name === 'reader') {
-      const v = getActiveView();
-      if (v) v.webContents.send('page:extractChapter');
-    } else if (name === 'toggleInvert') {
+    else if (name === 'reader') safeWC(getActiveView())?.send('page:extractChapter');
+    else if (name === 'toggleInvert') {
       store.settings.imgInvert = !store.settings.imgInvert;
       store.saveSettings();
       pushConfigToAllViews();
       sendUI('toast', `Night Invert: ${store.settings.imgInvert ? 'ON' : 'OFF'}`);
-      emitState();
+      scheduleEmitState(true);
     } else {
       sendUI('shortcut:triggered', name);
     }
@@ -670,10 +722,11 @@ function setupIpc() {
 
 function createWindow() {
   mainWin = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 920,
-    minHeight: 600,
+    width: 1320,
+    height: 840,
+    minWidth: 880,
+    minHeight: 560,
+    show: false,
     frame: false,
     title: 'KuroShield — Manva Reader Ad-Free',
     backgroundColor: '#0e0e13',
@@ -685,33 +738,106 @@ function createWindow() {
     }
   });
 
-  mainWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  mainWin.once('ready-to-show', () => {
+    if (mainWin && !mainWin.isDestroyed()) mainWin.show();
+  });
+
+  mainWin.webContents.on('render-process-gone', (_e, details) => {
+    logCrash('main-ui-render-process-gone', JSON.stringify(details));
+    if (details.reason !== 'clean-exit' && mainWin && !mainWin.isDestroyed()) {
+      mainWin.reload();
+    }
+  });
+
+  mainWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html')).catch((e) => {
+    logCrash('loadFile', e);
+    dialog.showErrorBox('KuroShield Startup Error', String(e));
+  });
+
   mainWin.on('resize', layoutActiveView);
   mainWin.on('enter-full-screen', () => { isFullscreen = true; layoutActiveView(); sendUI('fullscreen:changed', true); });
   mainWin.on('leave-full-screen', () => { isFullscreen = false; layoutActiveView(); sendUI('fullscreen:changed', false); });
-  mainWin.on('closed', () => { store.saveSettings(); store.saveTabs(); mainWin = null; });
+  mainWin.on('closed', () => {
+    uiReady = false;
+    if (store) store.flushAll();
+    views.clear();
+    wcIdToTabId.clear();
+    mainWin = null;
+  });
 
   mainWin.webContents.once('did-finish-load', () => {
-    if (store.settings.restoreTabsOnStart && store.tabs.length > 0) {
-      const saved = [...store.tabs];
-      store.tabs = [];
-      saved.forEach((t, i) => createTab(t.url, false, i === saved.length - 1));
-    } else {
+    uiReady = true;
+    try {
+      if (store.settings.restoreTabsOnStart && store.tabs.length > 0) {
+        const saved = [...store.tabs].slice(0, 8);
+        store.tabs = [];
+        saved.forEach((t, i) => {
+          const safeUrl = (t && typeof t.url === 'string' && t.url) ? t.url : HOME_URL;
+          createTab(safeUrl, false, i === saved.length - 1);
+        });
+      } else {
+        store.tabs = [];
+        createTab(HOME_URL, false, true);
+      }
+    } catch (e) {
+      logCrash('restoreTabs', e);
       store.tabs = [];
       createTab(HOME_URL, false, true);
     }
+    if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible()) mainWin.show();
   });
 }
 
-app.whenReady().then(() => {
-  store = new LocalStore(app.getPath('userData'));
-  adBlock = new AdBlockEngine(path.join(__dirname, '..', '..', 'assets'), store);
-  configureShieldsOnSession(session.defaultSession, false);
-  setupIpc();
-  createWindow();
-});
-
-app.on('window-all-closed', () => {
-  if (store) { store.saveSettings(); store.saveTabs(); }
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
   app.quit();
-});
+} else {
+  try {
+    const ud = app.getPath('userData');
+    startMarkerPath = path.join(ud, '.starting');
+    if (fs.existsSync(startMarkerPath)) {
+      app.disableHardwareAcceleration();
+      logCrash('safe-mode', 'Previous startup exited unexpectedly; disabling hardware acceleration for this launch.');
+    }
+    fs.mkdirSync(ud, { recursive: true });
+    fs.writeFileSync(startMarkerPath, String(Date.now()), 'utf8');
+  } catch {}
+
+  app.on('second-instance', () => {
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.focus();
+    }
+  });
+
+  app.on('child-process-gone', (_e, details) => {
+    logCrash('child-process-gone', JSON.stringify(details));
+  });
+
+  app.on('before-quit', () => {
+    clearStartMarker();
+    if (store) store.flushAll();
+  });
+
+  app.whenReady().then(() => {
+    try {
+      crashLogPath = path.join(app.getPath('userData'), 'crash.log');
+      store = new LocalStore(app.getPath('userData'));
+      adBlock = new AdBlockEngine(path.join(__dirname, '..', '..', 'assets'), store);
+      configureShieldsOnSession(session.defaultSession, false);
+      setupIpc();
+      createWindow();
+      setTimeout(clearStartMarker, 5000);
+    } catch (e) {
+      logCrash('whenReady', e);
+      dialog.showErrorBox('KuroShield Failed to Start', `${e?.message || e}\n\nCrash log: ${crashLogPath}`);
+      app.quit();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    clearStartMarker();
+    if (store) store.flushAll();
+    app.quit();
+  });
+}

@@ -1768,7 +1768,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             "Restore Open Tabs on Restart: ${if (store.settings.restoreTabsOnStart) "ON" else "OFF"}",
             "Clear Browsing History & Cookies",
             "Clear Manga Image Cache",
-            "About KuroShield v1.4 (uBlock/EasyList Built-In)"
+            "About KuroShield v1.5 (uBlock/EasyList Built-In)"
         )
         val sessionMins = ((System.currentTimeMillis() - sessionStartMs) / 60_000L).toInt()
         AlertDialog.Builder(this)
@@ -1828,7 +1828,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     12 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.4.0")
+                        .setTitle("KuroShield v1.5.0")
                         .setMessage("Zero-UI fullscreen manga browser with Brave-style ad, tracker & popup blocking.\n\n• Tap the bottom-right or top-right corner in fullscreen to show buttons\n• 3-finger tap anywhere to toggle smooth auto-scroll\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no sync).")
                         .setPositiveButton("OK", null)
                         .show()

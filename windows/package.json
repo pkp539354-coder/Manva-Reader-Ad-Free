@@ -1,8 +1,8 @@
 {
   "name": "kuroshield-windows",
   "productName": "KuroShield",
-  "version": "1.4.0",
-  "description": "Manva Reader Ad-Free for Windows — Tabbed ad-blocking browser with YACReader features (middle-mouse magnifying glass, image adjustments, double-page spread, local CBZ/ZIP reader, zero-UI fullscreen, auto-scroll).",
+  "version": "1.5.0",
+  "description": "Manva Reader Ad-Free for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features (middle-mouse magnifying glass, image adjustments, double-page spread, local CBZ/ZIP reader, zero-UI fullscreen, auto-scroll).",
   "main": "src/main/main.js",
   "author": "KuroShield",
   "license": "MIT",
@@ -15,7 +15,7 @@
     "adm-zip": "^0.5.16"
   },
   "devDependencies": {
-    "electron": "^33.2.1",
+    "electron": "33.4.11",
     "electron-builder": "^25.1.8"
   },
   "build": {
@@ -52,7 +52,8 @@
       "shortcutName": "KuroShield Manhwa Browser"
     },
     "portable": {
-      "artifactName": "KuroShield-Windows-Portable.exe"
+      "artifactName": "KuroShield-Windows-Portable.exe",
+      "requestExecutionLevel": "user"
     }
   }
 }

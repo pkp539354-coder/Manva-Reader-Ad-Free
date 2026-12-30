@@ -25,6 +25,7 @@ if (window === window.top) {
     customHideSelectors: []
   };
 
+  let cachedEasyList = [];
   let loupeActive = false;
   let loupeEl = null;
   let loupeInner = null;
@@ -72,15 +73,18 @@ if (window === window.top) {
 
   // ---- Live CSS: Cosmetic Filtering + Seamless Webtoon Fit + YACReader Image Adjustments ----
   function ensureSharpenSvg() {
-    if (document.getElementById('__kuro_svg_filters')) return;
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.id = '__kuro_svg_filters';
-    svg.setAttribute('width', '0');
-    svg.setAttribute('height', '0');
-    svg.style.cssText = 'position:fixed;pointer-events:none;width:0;height:0;overflow:hidden;';
-    svg.innerHTML = `<defs><filter id="__kuro_sharpen"><feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.5 0 -0.5 3 -0.5 0 -0.5 0"/></filter></defs>`;
-    (document.body || document.documentElement).appendChild(svg);
+    try {
+      const parent = document.body || document.documentElement;
+      if (!parent || document.getElementById('__kuro_svg_filters')) return;
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.id = '__kuro_svg_filters';
+      svg.setAttribute('width', '0');
+      svg.setAttribute('height', '0');
+      svg.style.cssText = 'position:fixed;pointer-events:none;width:0;height:0;overflow:hidden;';
+      svg.innerHTML = `<defs><filter id="__kuro_sharpen"><feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.5 0 -0.5 3 -0.5 0 -0.5 0"/></filter></defs>`;
+      parent.appendChild(svg);
+    } catch {}
   }
 
   function currentFilterString() {
@@ -95,43 +99,49 @@ if (window === window.top) {
   }
 
   function applyImageAdjustments() {
-    ensureSharpenSvg();
-    let st = document.getElementById('__kuro_yac_adjust');
-    if (!st) {
-      st = document.createElement('style');
-      st.id = '__kuro_yac_adjust';
-      (document.head || document.documentElement).appendChild(st);
-    }
-    const f = currentFilterString();
-    st.textContent = f ? `html { filter: ${f} !important; }` : '';
-
-    // Warmth & Dimmer non-interactive overlay
-    let dim = document.getElementById('__kuro_dimmer');
-    let warm = document.getElementById('__kuro_warmth');
-    if (settings.imgDimmer > 0) {
-      if (!dim) {
-        dim = document.createElement('div');
-        dim.id = '__kuro_dimmer';
-        dim.style.cssText = 'position:fixed;inset:0;background:#000;pointer-events:none;z-index:2147483640;';
-        (document.body || document.documentElement).appendChild(dim);
+    if (!document.documentElement) return;
+    try {
+      ensureSharpenSvg();
+      const headParent = document.head || document.documentElement;
+      const bodyParent = document.body || document.documentElement;
+      let st = document.getElementById('__kuro_yac_adjust');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = '__kuro_yac_adjust';
+        headParent.appendChild(st);
       }
-      dim.style.opacity = String(Math.min(0.7, settings.imgDimmer / 100));
-    } else if (dim) dim.remove();
+      const f = currentFilterString();
+      st.textContent = f ? `html { filter: ${f} !important; }` : '';
 
-    if (settings.imgWarmth > 0) {
-      if (!warm) {
-        warm = document.createElement('div');
-        warm.id = '__kuro_warmth';
-        warm.style.cssText = 'position:fixed;inset:0;background:#ff9433;mix-blend-mode:multiply;pointer-events:none;z-index:2147483641;';
-        (document.body || document.documentElement).appendChild(warm);
-      }
-      warm.style.opacity = String(Math.min(0.45, settings.imgWarmth / 100));
-    } else if (warm) warm.remove();
+      // Warmth & Dimmer non-interactive overlay
+      let dim = document.getElementById('__kuro_dimmer');
+      let warm = document.getElementById('__kuro_warmth');
+      if (settings.imgDimmer > 0) {
+        if (!dim) {
+          dim = document.createElement('div');
+          dim.id = '__kuro_dimmer';
+          dim.style.cssText = 'position:fixed;inset:0;background:#000;pointer-events:none;z-index:2147483640;';
+          bodyParent.appendChild(dim);
+        }
+        dim.style.opacity = String(Math.min(0.7, settings.imgDimmer / 100));
+      } else if (dim) dim.remove();
 
-    if (loupeEl) updateLoupeVisuals();
+      if (settings.imgWarmth > 0) {
+        if (!warm) {
+          warm = document.createElement('div');
+          warm.id = '__kuro_warmth';
+          warm.style.cssText = 'position:fixed;inset:0;background:#ff9433;mix-blend-mode:multiply;pointer-events:none;z-index:2147483641;';
+          bodyParent.appendChild(warm);
+        }
+        warm.style.opacity = String(Math.min(0.45, settings.imgWarmth / 100));
+      } else if (warm) warm.remove();
+
+      if (loupeEl) updateLoupeVisuals();
+    } catch {}
   }
 
   function applyCosmeticAndWebtoonCss() {
+    if (!document.documentElement) return;
     // 1) Cosmetic ad hiding (uBlock/EasyList + manga ad rules + custom zapped selectors)
     let cs = document.getElementById('__kuro_cosmetic');
     if (settings.cosmeticFiltering) {
@@ -154,17 +164,19 @@ if (window === window.top) {
         'a[href*="highperformanceformat"]', 'a[href*="effectivegatecpm"]', 'a[href*="realsrv"]',
         'a[href*="magsrv"]', 'a[href*="tsyndicate"]', 'a[href*="hilltopads"]', 'a[href*="clickadu"]'
       ];
-      const all = base.concat(settings.customHideSelectors || []).concat(settings.easyListSelectors || []);
-      if (!cs) {
-        cs = document.createElement('style');
-        cs.id = '__kuro_cosmetic';
-        (document.head || document.documentElement).appendChild(cs);
-      }
-      const chunks = [];
-      for (let i = 0; i < all.length; i += 80) {
-        chunks.push(all.slice(i, i + 80).join(',') + ' { display:none!important; height:0!important; min-height:0!important; margin:0!important; padding:0!important; }');
-      }
-      cs.textContent = chunks.join('\n');
+      const all = base.concat(settings.customHideSelectors || []).concat(cachedEasyList || []);
+      try {
+        if (!cs) {
+          cs = document.createElement('style');
+          cs.id = '__kuro_cosmetic';
+          (document.head || document.documentElement).appendChild(cs);
+        }
+        const chunks = [];
+        for (let i = 0; i < all.length; i += 80) {
+          chunks.push(all.slice(i, i + 80).join(',') + ' { display:none!important; height:0!important; min-height:0!important; margin:0!important; padding:0!important; }');
+        }
+        cs.textContent = chunks.join('\n');
+      } catch {}
 
       // Actively remove 3rd-party / blank ad iframes and adult-game/ad-network banner links
       const safeEmbedRe = /youtube\.com|youtu\.be|vimeo\.com|cloudflare\.com|recaptcha|hcaptcha|disqus|giscus|twitter\.com|x\.com|reddit\.com/i;
@@ -187,12 +199,13 @@ if (window === window.top) {
     // 2) Seamless webtoon panel fit & gap collapse
     let wt = document.getElementById('__kuro_webtoon_fit');
     if (settings.webtoonSeamlessFit) {
-      if (!wt) {
-        wt = document.createElement('style');
-        wt.id = '__kuro_webtoon_fit';
-        (document.head || document.documentElement).appendChild(wt);
-      }
-      wt.textContent = `
+      try {
+        if (!wt) {
+          wt = document.createElement('style');
+          wt.id = '__kuro_webtoon_fit';
+          (document.head || document.documentElement).appendChild(wt);
+        }
+        wt.textContent = `
         html, body { overflow-x: hidden !important; }
         .reading-content img, #readerarea img, .reader-area img, .chapter-content img,
         .container-chapter-reader img, #vungdoc img, .page-break img, .viewer-list img,
@@ -207,7 +220,8 @@ if (window === window.top) {
         [class*="ad-space" i], [class*="ad_space" i], [class*="spacer" i],
         [class*="discord-widget" i], .scrollToTop { display:none!important; height:0!important; min-height:0!important; margin:0!important; padding:0!important; }
       `;
-      startGapObserver();
+        startGapObserver();
+      } catch {}
     } else {
       if (wt) wt.remove();
       if (gapObserver) { gapObserver.disconnect(); gapObserver = null; }
@@ -457,13 +471,17 @@ if (window === window.top) {
   }
 
   function enableZapper() {
+    const parent = document.body || document.documentElement;
+    if (!parent) return;
     zapperActive = true;
-    if (!zapOverlay) {
-      zapOverlay = document.createElement('div');
-      zapOverlay.id = '__kuro_zap_box';
-      zapOverlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #FF5A1F;background:rgba(255,90,31,0.22);display:none;';
-      document.body.appendChild(zapOverlay);
-    }
+    try {
+      if (!zapOverlay) {
+        zapOverlay = document.createElement('div');
+        zapOverlay.id = '__kuro_zap_box';
+        zapOverlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #FF5A1F;background:rgba(255,90,31,0.22);display:none;';
+        parent.appendChild(zapOverlay);
+      }
+    } catch {}
     ipcRenderer.send('page:toast', 'Element Zapper: Click any ad to hide (Esc to cancel)');
   }
 
@@ -687,13 +705,19 @@ if (window === window.top) {
   }, { passive: true });
 
   // ---- IPC commands from Main Process ----
+  ipcRenderer.on('page:initCosmetic', (_e, list) => {
+    if (Array.isArray(list) && list.length) {
+      cachedEasyList = list;
+      applyCosmeticAndWebtoonCss();
+    }
+  });
   ipcRenderer.on('page:applyConfig', (_e, cfg) => {
     settings = { ...settings, ...cfg };
     applyCosmeticAndWebtoonCss();
     applyImageAdjustments();
   });
   ipcRenderer.on('page:restoreScroll', (_e, y) => {
-    if (y > 120) setTimeout(() => window.scrollTo(0, y), 350);
+    if (y > 120) setTimeout(() => { try { window.scrollTo(0, y); } catch {} }, 350);
   });
   ipcRenderer.on('page:toggleLoupe', () => {
     if (loupeActive) hideLoupe(); else showLoupe(lastPointerX || window.innerWidth / 2, lastPointerY || window.innerHeight / 2);
@@ -713,13 +737,15 @@ if (window === window.top) {
     else ipcRenderer.send('page:toast', `No ${dir === 'next' ? 'Next' : 'Previous'} Chapter link found`);
   });
   ipcRenderer.on('page:extractChapter', () => {
-    ipcRenderer.send('reader:extracted', extractChapter());
+    try { ipcRenderer.send('reader:extracted', extractChapter()); } catch {}
   });
 
   // Boot CSS & gap cleaner when DOM is ready
   window.addEventListener('DOMContentLoaded', () => {
-    applyCosmeticAndWebtoonCss();
-    applyImageAdjustments();
-    ipcRenderer.send('page:ready', location.href);
+    try {
+      applyCosmeticAndWebtoonCss();
+      applyImageAdjustments();
+      ipcRenderer.send('page:ready', location.href);
+    } catch {}
   });
 }
