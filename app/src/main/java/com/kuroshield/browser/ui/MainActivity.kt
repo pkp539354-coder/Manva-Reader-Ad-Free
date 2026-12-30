@@ -1,0 +1,1569 @@
+package com.kuroshield.browser.ui
+
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.Patterns
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.kuroshield.browser.KuroApplication
+import com.kuroshield.browser.R
+import com.kuroshield.browser.adblock.WebScripts
+import com.kuroshield.browser.browser.BrowserCallbacks
+import com.kuroshield.browser.browser.BrowserTabManager
+import com.kuroshield.browser.data.Bookmark
+import com.kuroshield.browser.data.BrowserTab
+import com.kuroshield.browser.data.ExtractedChapter
+import com.kuroshield.browser.data.HistoryEntry
+import com.kuroshield.browser.data.MangaItem
+import com.kuroshield.browser.data.MangaPageDetection
+import com.kuroshield.browser.data.OfflineChapter
+import com.kuroshield.browser.data.ReadingStatus
+import com.kuroshield.browser.data.SearchEngine
+import com.kuroshield.browser.data.ShieldLevel
+import com.kuroshield.browser.data.TabGroup
+import com.kuroshield.browser.databinding.ActivityMainBinding
+import com.kuroshield.browser.reader.MangaReaderActivity
+import com.kuroshield.browser.reader.ReaderSession
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : AppCompatActivity(), BrowserCallbacks {
+
+    private lateinit var binding: ActivityMainBinding
+    private val app by lazy { KuroApplication.instance }
+    private val store by lazy { app.store }
+    private val adBlock by lazy { app.adBlockEngine }
+    private lateinit var tabManager: BrowserTabManager
+
+    private var activeWebView: WebView? = null
+    private var isEditingUrl = false
+    private var isZapperActive = false
+    private var isBrowserAutoScrolling = false
+    private var isLoading = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val browserScrollRunnable = object : Runnable {
+        override fun run() {
+            if (!isBrowserAutoScrolling) return
+            val speed = store.settings.autoScrollSpeed.coerceIn(1, 15)
+            activeWebView?.scrollBy(0, speed * 2)
+            handler.postDelayed(this, 16L)
+        }
+    }
+
+    private lateinit var speedDialAdapter: SpeedDialAdapter
+    private lateinit var continueAdapter: ContinueAdapter
+    private lateinit var suggestionAdapter: SimpleRowAdapter
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        tabManager = BrowserTabManager(this, store, adBlock, this)
+        ReaderSession.onNavigateInBrowser = { url ->
+            runOnUiThread { loadUrlInCurrentTab(url) }
+        }
+
+        setupToolbar()
+        setupBottomBar()
+        setupHomeDashboard()
+        setupOverlays()
+        setupBackNavigation()
+
+        val initial = tabManager.initInitialTabs()
+        displayTab(initial)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val data = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> {
+                val txt = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!txt.isNullOrBlank()) extractUrlOrQuery(txt) else null
+            }
+            else -> null
+        }
+        if (!data.isNullOrBlank()) {
+            val tab = tabManager.createTab(data, isPrivate = false, switchTo = true)
+            displayTab(tab)
+        }
+    }
+
+    private fun setupToolbar() {
+        binding.btnHome.setOnClickListener {
+            loadUrlInCurrentTab(BrowserTab.HOME_URL)
+        }
+
+        binding.omnibox.setOnClickListener { enterUrlEditMode() }
+        binding.tvUrlDisplay.setOnClickListener { enterUrlEditMode() }
+
+        binding.etUrlInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO) {
+                val text = binding.etUrlInput.text.toString().trim()
+                exitUrlEditMode()
+                if (text.isNotEmpty()) loadUrlInCurrentTab(toNavigableUrl(text))
+                true
+            } else false
+        }
+
+        binding.etUrlInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && isEditingUrl) exitUrlEditMode()
+        }
+
+        suggestionAdapter = SimpleRowAdapter(
+            showDelete = false,
+            onClick = { item ->
+                exitUrlEditMode()
+                loadUrlInCurrentTab(item.second)
+            }
+        )
+        binding.rvSuggestions.layoutManager = LinearLayoutManager(this)
+        binding.rvSuggestions.adapter = suggestionAdapter
+
+        binding.etUrlInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!isEditingUrl) return
+                val q = s?.toString()?.trim().orEmpty()
+                if (q.isEmpty()) {
+                    binding.rvSuggestions.visibility = View.GONE
+                    return
+                }
+                val items = mutableListOf<Triple<String, String, Int>>()
+                store.bookmarks.filter {
+                    it.title.contains(q, true) || it.url.contains(q, true)
+                }.take(3).forEach {
+                    items.add(Triple(it.title, it.url, R.drawable.ic_bookmark))
+                }
+                store.history.filter {
+                    it.title.contains(q, true) || it.url.contains(q, true)
+                }.distinctBy { it.url }.take(4).forEach {
+                    if (items.none { existing -> existing.second == it.url }) {
+                        items.add(Triple(it.title, it.url, R.drawable.ic_history))
+                    }
+                }
+                suggestionAdapter.submit(items)
+                binding.rvSuggestions.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            }
+        })
+
+        binding.btnReload.setOnClickListener {
+            val wv = activeWebView ?: return@setOnClickListener
+            if (isLoading) wv.stopLoading() else wv.reload()
+        }
+
+        binding.btnShields.setOnClickListener { showShieldsSheet() }
+        binding.btnReaderMode.setOnClickListener { launchReaderFromCurrentPage(saveOfflineInstead = false) }
+        binding.mangaDetectedBanner.setOnClickListener {
+            binding.mangaDetectedBanner.visibility = View.GONE
+            launchReaderFromCurrentPage(saveOfflineInstead = false)
+        }
+    }
+
+    private fun setupBottomBar() {
+        binding.btnBack.setOnClickListener {
+            val wv = activeWebView
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            } else {
+                val tab = tabManager.currentTab
+                if (tab != null && !tab.isHome) {
+                    loadUrlInCurrentTab(BrowserTab.HOME_URL)
+                }
+            }
+        }
+        binding.btnForward.setOnClickListener {
+            val wv = activeWebView
+            if (wv != null && wv.canGoForward()) wv.goForward()
+        }
+        binding.btnLibrary.setOnClickListener { showLibrarySheet() }
+        binding.btnTabs.setOnClickListener { showTabsSheet() }
+        binding.btnMenu.setOnClickListener { showMenuSheet() }
+    }
+
+    private fun setupHomeDashboard() {
+        val home = binding.homeDashboard
+        home.homeSearchCard.setOnClickListener { enterUrlEditMode() }
+        home.btnSeeAllLibrary.setOnClickListener { showLibrarySheet() }
+        home.homeBtnHistory.setOnClickListener { showHistorySheet() }
+        home.homeBtnDownloads.setOnClickListener { showOfflineDownloadsSheet() }
+        home.homeBtnPrivate.setOnClickListener {
+            val t = tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true, switchTo = true)
+            displayTab(t)
+        }
+        home.btnAddShortcut.setOnClickListener { showAddBookmarkDialog() }
+
+        speedDialAdapter = SpeedDialAdapter(
+            onClick = { loadUrlInCurrentTab(it.url) },
+            onLongClick = { bm ->
+                AlertDialog.Builder(this)
+                    .setTitle(bm.title)
+                    .setItems(arrayOf("Open in New Tab", "Remove Shortcut")) { _, which ->
+                        if (which == 0) {
+                            displayTab(tabManager.createTab(bm.url))
+                        } else {
+                            store.bookmarks.remove(bm)
+                            store.saveBookmarks()
+                            refreshHomeDashboard()
+                        }
+                    }.show()
+            }
+        )
+        home.rvSpeedDial.layoutManager = GridLayoutManager(this, 4)
+        home.rvSpeedDial.adapter = speedDialAdapter
+
+        continueAdapter = ContinueAdapter { item ->
+            val targetUrl = item.lastReadUrl.ifBlank { item.sourceUrl }
+            val tab = tabManager.createTab(targetUrl, isPrivate = false, switchTo = true)
+            tab.isMangaTab = true
+            displayTab(tab)
+            Toast.makeText(this, "Resuming ${item.title}", Toast.LENGTH_SHORT).show()
+        }
+        home.rvContinueReading.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        home.rvContinueReading.adapter = continueAdapter
+
+        refreshHomeDashboard()
+    }
+
+    private fun refreshHomeDashboard() {
+        val home = binding.homeDashboard
+        val s = store.settings
+        home.tvStatBlocked.text = formatCompact(s.totalAdsBlocked + s.totalTrackersBlocked)
+        home.tvStatPopups.text = formatCompact(s.totalPopupsBlocked)
+        home.tvStatData.text = adBlock.formatSavedData(s.totalBlockedAllTime)
+
+        speedDialAdapter.submit(store.bookmarks.take(12))
+
+        val recent = store.library.sortedByDescending { it.lastReadTime }.take(10)
+        if (recent.isNotEmpty()) {
+            home.continueSection.visibility = View.VISIBLE
+            continueAdapter.submit(recent)
+        } else {
+            home.continueSection.visibility = View.GONE
+        }
+    }
+
+    private fun setupOverlays() {
+        applyGlobalVisualOverlays()
+
+        // Find in page
+        binding.etFindQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                activeWebView?.findAllAsync(s?.toString().orEmpty())
+            }
+        })
+        binding.btnFindPrev.setOnClickListener { activeWebView?.findNext(false) }
+        binding.btnFindNext.setOnClickListener { activeWebView?.findNext(true) }
+        binding.btnFindClose.setOnClickListener {
+            binding.findBar.visibility = View.GONE
+            activeWebView?.clearMatches()
+            hideKeyboard(binding.etFindQuery)
+        }
+
+        // Element zapper
+        binding.btnZapperDone.setOnClickListener { setZapperMode(false) }
+
+        // Browser Auto-scroll pill
+        binding.btnScrollPlayPause.setOnClickListener {
+            isBrowserAutoScrolling = !isBrowserAutoScrolling
+            if (isBrowserAutoScrolling) {
+                binding.btnScrollPlayPause.setImageResource(R.drawable.ic_pause)
+                handler.post(browserScrollRunnable)
+            } else {
+                binding.btnScrollPlayPause.setImageResource(R.drawable.ic_play)
+                handler.removeCallbacks(browserScrollRunnable)
+            }
+        }
+        binding.btnScrollSlower.setOnClickListener {
+            store.settings.autoScrollSpeed = (store.settings.autoScrollSpeed - 1).coerceAtLeast(1)
+            store.saveSettings()
+            binding.tvScrollSpeed.text = "${store.settings.autoScrollSpeed}x"
+        }
+        binding.btnScrollFaster.setOnClickListener {
+            store.settings.autoScrollSpeed = (store.settings.autoScrollSpeed + 1).coerceAtMost(15)
+            store.saveSettings()
+            binding.tvScrollSpeed.text = "${store.settings.autoScrollSpeed}x"
+        }
+        binding.btnScrollClose.setOnClickListener { stopBrowserAutoScroll() }
+    }
+
+    private fun applyGlobalVisualOverlays() {
+        binding.dimmerOverlay.alpha = store.settings.dimmerAlpha.coerceIn(0f, 0.75f)
+        binding.warmthOverlay.alpha = store.settings.warmthAlpha.coerceIn(0f, 0.45f)
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    isEditingUrl -> exitUrlEditMode()
+                    isZapperActive -> setZapperMode(false)
+                    binding.findBar.visibility == View.VISIBLE -> {
+                        binding.findBar.visibility = View.GONE
+                        activeWebView?.clearMatches()
+                    }
+                    activeWebView != null && activeWebView!!.canGoBack() -> activeWebView!!.goBack()
+                    tabManager.currentTab?.isHome == false -> loadUrlInCurrentTab(BrowserTab.HOME_URL)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+    }
+
+    private fun displayTab(tab: BrowserTab) {
+        updateTabCountBadge()
+        binding.mangaDetectedBanner.visibility = View.GONE
+        binding.btnReaderMode.setColorFilter(getColor(R.color.text_secondary))
+
+        // Theme top/bottom bars subtly in Private mode
+        val barColor = if (tab.isPrivate) getColor(R.color.bg_private) else getColor(R.color.bg_surface)
+        binding.topToolbar.setBackgroundColor(barColor)
+        binding.bottomBar.setBackgroundColor(barColor)
+
+        if (tab.isHome) {
+            binding.webViewContainer.removeAllViews()
+            activeWebView = null
+            binding.homeDashboard.root.visibility = View.VISIBLE
+            binding.tvUrlDisplay.text = if (tab.isPrivate) "Private Tab • Search or URL" else getString(R.string.search_or_type_url)
+            binding.ivSecure.setImageResource(if (tab.isPrivate) R.drawable.ic_incognito else R.drawable.ic_search)
+            binding.ivSecure.setColorFilter(getColor(if (tab.isPrivate) R.color.accent_private else R.color.text_muted))
+            binding.progressBar.visibility = View.GONE
+            refreshHomeDashboard()
+        } else {
+            binding.homeDashboard.root.visibility = View.GONE
+            val wv = tabManager.getOrCreateWebView(tab)
+            if (wv.parent != binding.webViewContainer) {
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                binding.webViewContainer.removeAllViews()
+                binding.webViewContainer.addView(
+                    wv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            activeWebView = wv
+            updateUrlBar(tab)
+            if (tab.isMangaTab) {
+                binding.btnReaderMode.setColorFilter(getColor(R.color.accent_manga))
+            }
+        }
+        updateShieldBadge(tab)
+        updateNavButtons()
+    }
+
+    private fun loadUrlInCurrentTab(url: String) {
+        val tab = tabManager.currentTab ?: tabManager.createTab(url)
+        tab.url = url
+        if (url == BrowserTab.HOME_URL) {
+            tab.title = if (tab.isPrivate) "Private Tab" else "New Tab"
+            if (!tab.isPrivate) store.saveTabs()
+            displayTab(tab)
+            return
+        }
+        if (!tab.isPrivate) store.saveTabs()
+        displayTab(tab)
+        activeWebView?.loadUrl(url)
+    }
+
+    private fun enterUrlEditMode() {
+        isEditingUrl = true
+        val cur = tabManager.currentTab?.url.orEmpty()
+        binding.tvUrlDisplay.visibility = View.GONE
+        binding.etUrlInput.visibility = View.VISIBLE
+        binding.etUrlInput.setText(if (cur.startsWith("about:")) "" else cur)
+        binding.etUrlInput.selectAll()
+        binding.etUrlInput.requestFocus()
+        showKeyboard(binding.etUrlInput)
+    }
+
+    private fun exitUrlEditMode() {
+        isEditingUrl = false
+        binding.rvSuggestions.visibility = View.GONE
+        binding.etUrlInput.visibility = View.GONE
+        binding.tvUrlDisplay.visibility = View.VISIBLE
+        hideKeyboard(binding.etUrlInput)
+        tabManager.currentTab?.let { updateUrlBar(it) }
+    }
+
+    private fun updateUrlBar(tab: BrowserTab) {
+        if (tab.isHome) return
+        val domain = store.domainOf(tab.url)
+        binding.tvUrlDisplay.text = domain.ifBlank { tab.url }
+        val isHttps = tab.url.startsWith("https://", ignoreCase = true)
+        binding.ivSecure.setImageResource(if (tab.isPrivate) R.drawable.ic_incognito else R.drawable.ic_lock)
+        binding.ivSecure.setColorFilter(
+            getColor(
+                when {
+                    tab.isPrivate -> R.color.accent_private
+                    isHttps -> R.color.accent_green
+                    else -> R.color.accent_amber
+                }
+            )
+        )
+    }
+
+    private fun updateShieldBadge(tab: BrowserTab) {
+        val site = store.getShieldsFor(tab.url)
+        val active = store.settings.globalShieldsEnabled && site.shieldsEnabled
+        binding.ivShieldIcon.setColorFilter(getColor(if (active) R.color.accent_shield else R.color.text_muted))
+        val count = tab.totalBlocked
+        if (active && count > 0 && !tab.isHome) {
+            binding.tvShieldBadge.visibility = View.VISIBLE
+            binding.tvShieldBadge.text = if (count > 99) "99+" else count.toString()
+        } else {
+            binding.tvShieldBadge.visibility = View.GONE
+        }
+    }
+
+    private fun updateTabCountBadge() {
+        val c = tabManager.tabs.size
+        binding.tvTabCount.text = if (c > 99) "∞" else c.toString()
+    }
+
+    private fun updateNavButtons() {
+        val canBack = (activeWebView?.canGoBack() == true) || (tabManager.currentTab?.isHome == false)
+        val canFwd = activeWebView?.canGoForward() == true
+        binding.btnBack.alpha = if (canBack) 1f else 0.35f
+        binding.btnForward.alpha = if (canFwd) 1f else 0.35f
+    }
+
+    private fun startBrowserAutoScroll() {
+        isBrowserAutoScrolling = true
+        binding.autoScrollPill.visibility = View.VISIBLE
+        binding.btnScrollPlayPause.setImageResource(R.drawable.ic_pause)
+        binding.tvScrollSpeed.text = "${store.settings.autoScrollSpeed}x"
+        handler.post(browserScrollRunnable)
+    }
+
+    private fun stopBrowserAutoScroll() {
+        isBrowserAutoScrolling = false
+        handler.removeCallbacks(browserScrollRunnable)
+        binding.autoScrollPill.visibility = View.GONE
+    }
+
+    private fun setZapperMode(enabled: Boolean) {
+        isZapperActive = enabled
+        binding.zapperBar.visibility = if (enabled) View.VISIBLE else View.GONE
+        val wv = activeWebView ?: return
+        wv.evaluateJavascript(
+            if (enabled) WebScripts.ENABLE_ELEMENT_ZAPPER else WebScripts.DISABLE_ELEMENT_ZAPPER,
+            null
+        )
+    }
+
+    // ---- Manga Reader Extraction ----
+    private fun launchReaderFromCurrentPage(saveOfflineInstead: Boolean) {
+        val tab = tabManager.currentTab
+        val wv = activeWebView
+        if (tab == null || tab.isHome || wv == null) {
+            Toast.makeText(this, "Open a manga chapter page first!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Scanning chapter pages...", Toast.LENGTH_SHORT).show()
+        wv.evaluateJavascript(WebScripts.EXTRACT_MANGA_CHAPTER) { raw ->
+            val json = BrowserTabManager.unquoteJsJson(raw)
+            if (json == null) {
+                Toast.makeText(this, "Couldn't extract images from this page", Toast.LENGTH_SHORT).show()
+                return@evaluateJavascript
+            }
+            try {
+                val o = JSONObject(json)
+                val arr = o.optJSONArray("imageUrls")
+                val urls = mutableListOf<String>()
+                if (arr != null) for (i in 0 until arr.length()) urls.add(arr.getString(i))
+                if (urls.isEmpty()) {
+                    Toast.makeText(this, "No manga page images detected here", Toast.LENGTH_SHORT).show()
+                    return@evaluateJavascript
+                }
+                val pageUrl = o.optString("sourceUrl", tab.url)
+                val cookie = CookieManager.getInstance().getCookie(pageUrl) ?: ""
+                val ua = wv.settings.userAgentString ?: ""
+                val prevSavedPage = store.library.firstOrNull { it.lastReadUrl == pageUrl }?.lastPageIndex ?: 0
+
+                val extracted = ExtractedChapter(
+                    sourceUrl = pageUrl,
+                    chapterTitle = o.optString("chapterTitle", tab.title),
+                    mangaTitle = o.optString("mangaTitle", tab.title),
+                    coverUrl = o.optString("coverUrl"),
+                    imageUrls = urls,
+                    prevChapterUrl = o.optString("prevChapterUrl"),
+                    nextChapterUrl = o.optString("nextChapterUrl"),
+                    referer = pageUrl,
+                    cookie = cookie,
+                    userAgent = ua,
+                    startPageIndex = prevSavedPage
+                )
+
+                tab.isMangaTab = true
+                if (!tab.isPrivate) store.saveTabs()
+
+                if (saveOfflineInstead) {
+                    Toast.makeText(this, "Saving ${urls.size} pages offline...", Toast.LENGTH_SHORT).show()
+                    app.offlineDownloader.downloadChapter(extracted) { saved ->
+                        runOnUiThread {
+                            if (saved != null) {
+                                Toast.makeText(this, "Saved offline (${saved.imagePaths.size} pages)!", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(this, "Download failed for this chapter", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                } else {
+                    ReaderSession.currentChapter = extracted
+                    startActivity(Intent(this, MangaReaderActivity::class.java))
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "Error extracting chapter: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ---- BrowserCallbacks ----
+    override fun onTabUpdated(tab: BrowserTab) {
+        if (tab.id == tabManager.currentTabId) {
+            if (!isEditingUrl) updateUrlBar(tab)
+            updateNavButtons()
+            updateShieldBadge(tab)
+        }
+        updateTabCountBadge()
+    }
+
+    override fun onProgressChanged(tab: BrowserTab, progress: Int) {
+        if (tab.id != tabManager.currentTabId || tab.isHome) return
+        if (progress in 1..99) {
+            isLoading = true
+            binding.progressBar.visibility = View.VISIBLE
+            binding.progressBar.progress = progress
+            binding.btnReload.setImageResource(R.drawable.ic_close)
+        } else {
+            isLoading = false
+            binding.progressBar.visibility = View.GONE
+            binding.btnReload.setImageResource(R.drawable.ic_reload)
+        }
+    }
+
+    override fun onShieldCountChanged(tab: BrowserTab) {
+        if (tab.id == tabManager.currentTabId) {
+            updateShieldBadge(tab)
+        }
+    }
+
+    override fun onMangaDetected(tab: BrowserTab, detection: MangaPageDetection) {
+        if (tab.id != tabManager.currentTabId) return
+        if (detection.isLikelyManga) {
+            binding.btnReaderMode.setColorFilter(getColor(R.color.accent_manga))
+            binding.tvMangaDetected.text = "${detection.imageCount} pages detected • Open Reader"
+            binding.mangaDetectedBanner.visibility = View.VISIBLE
+            handler.postDelayed({ binding.mangaDetectedBanner.visibility = View.GONE }, 5500)
+        }
+    }
+
+    override fun onPopupBlocked(tab: BrowserTab, url: String) {
+        if (tab.id == tabManager.currentTabId) {
+            updateShieldBadge(tab)
+        }
+    }
+
+    override fun onElementZapped(tab: BrowserTab, selector: String) {
+        Toast.makeText(this, "Element hidden for ${store.domainOf(tab.url)}", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onFindResult(activeIndex: Int, total: Int) {
+        binding.tvFindCount.text = if (total == 0) "0/0" else "${activeIndex + 1}/$total"
+    }
+
+    override fun onDownloadRequested(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription("Downloading via KuroShield")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                addRequestHeader("User-Agent", userAgent)
+                val cookie = CookieManager.getInstance().getCookie(url)
+                if (!cookie.isNullOrBlank()) addRequestHeader("Cookie", cookie)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            Toast.makeText(this, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Download error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---- Shields Sheet (Brave-style!) ----
+    private fun showShieldsSheet() {
+        val tab = tabManager.currentTab ?: return
+        val domain = store.domainOf(tab.url).ifBlank { "Global Defaults" }
+        val site = store.getShieldsFor(tab.url)
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_shields, null)
+        dialog.setContentView(v)
+
+        val ivShield = v.findViewById<ImageView>(R.id.ivSheetShield)
+        val tvDomain = v.findViewById<TextView>(R.id.tvShieldDomain)
+        val tvStatus = v.findViewById<TextView>(R.id.tvShieldStatus)
+        val swSite = v.findViewById<MaterialSwitch>(R.id.swSiteShields)
+        val tvAds = v.findViewById<TextView>(R.id.tvSiteAdsCount)
+        val tvTrackers = v.findViewById<TextView>(R.id.tvSiteTrackersCount)
+        val tvPopups = v.findViewById<TextView>(R.id.tvSitePopupsCount)
+        val btnStd = v.findViewById<TextView>(R.id.btnLevelStandard)
+        val btnAgg = v.findViewById<TextView>(R.id.btnLevelAggressive)
+        val swPop = v.findViewById<MaterialSwitch>(R.id.swBlockPopups)
+        val swCos = v.findViewById<MaterialSwitch>(R.id.swCosmeticFilter)
+        val swHttps = v.findViewById<MaterialSwitch>(R.id.swUpgradeHttps)
+        val swCookies = v.findViewById<MaterialSwitch>(R.id.swBlockThirdPartyCookies)
+        val swScripts = v.findViewById<MaterialSwitch>(R.id.swBlockScripts)
+        val tvMeta = v.findViewById<TextView>(R.id.tvFilterMeta)
+
+        tvDomain.text = domain
+        tvAds.text = tab.adsBlockedOnTab.toString()
+        tvTrackers.text = tab.trackersBlockedOnTab.toString()
+        tvPopups.text = tab.popupsBlockedOnTab.toString()
+
+        fun refreshState() {
+            val up = if (tab.isHome) store.settings.globalShieldsEnabled else site.shieldsEnabled
+            swSite.isChecked = up
+            ivShield.setColorFilter(getColor(if (up) R.color.accent_shield else R.color.text_muted))
+            tvStatus.text = if (up) "Shields are UP • Blocking ads, trackers & popups" else "Shields are DOWN for this site"
+            tvStatus.setTextColor(getColor(if (up) R.color.accent_shield else R.color.text_muted))
+            btnStd.setBackgroundResource(if (site.blockLevel == ShieldLevel.STANDARD) R.drawable.bg_chip_active else R.drawable.bg_chip_inactive)
+            btnAgg.setBackgroundResource(if (site.blockLevel == ShieldLevel.AGGRESSIVE) R.drawable.bg_chip_active else R.drawable.bg_chip_inactive)
+            tvMeta.text = "Active rules: ${adBlock.ruleCount} • Saved ${adBlock.formatSavedData(store.settings.totalBlockedAllTime)} (${adBlock.formatTimeSaved(store.settings.totalBlockedAllTime)})"
+        }
+        refreshState()
+
+        swSite.setOnCheckedChangeListener { _, checked ->
+            if (tab.isHome) {
+                store.settings.globalShieldsEnabled = checked
+                store.saveSettings()
+            } else {
+                site.shieldsEnabled = checked
+                store.saveSiteShield(site)
+            }
+            refreshState()
+            updateShieldBadge(tab)
+            activeWebView?.reload()
+        }
+
+        btnStd.setOnClickListener { site.blockLevel = ShieldLevel.STANDARD; store.saveSiteShield(site); refreshState() }
+        btnAgg.setOnClickListener { site.blockLevel = ShieldLevel.AGGRESSIVE; store.saveSiteShield(site); refreshState() }
+
+        swPop.isChecked = site.blockPopups
+        swPop.setOnCheckedChangeListener { _, c -> site.blockPopups = c; store.saveSiteShield(site) }
+        swCos.isChecked = site.cosmeticFiltering
+        swCos.setOnCheckedChangeListener { _, c -> site.cosmeticFiltering = c; store.saveSiteShield(site) }
+        swHttps.isChecked = site.upgradeHttps
+        swHttps.setOnCheckedChangeListener { _, c -> site.upgradeHttps = c; store.saveSiteShield(site) }
+        swCookies.isChecked = site.blockThirdPartyCookies
+        swCookies.setOnCheckedChangeListener { _, c ->
+            site.blockThirdPartyCookies = c
+            store.saveSiteShield(site)
+            tabManager.refreshAllWebViewShields()
+        }
+        swScripts.isChecked = site.blockScripts
+        swScripts.setOnCheckedChangeListener { _, c -> site.blockScripts = c; store.saveSiteShield(site); activeWebView?.reload() }
+
+        v.findViewById<MaterialButton>(R.id.btnLaunchZapper).setOnClickListener {
+            dialog.dismiss()
+            if (tab.isHome) {
+                Toast.makeText(this, "Open a website to zap elements", Toast.LENGTH_SHORT).show()
+            } else {
+                setZapperMode(true)
+            }
+        }
+
+        val btnUpdate = v.findViewById<MaterialButton>(R.id.btnUpdateFilters)
+        btnUpdate.setOnClickListener {
+            btnUpdate.isEnabled = false
+            btnUpdate.text = "Updating..."
+            lifecycleScope.launch {
+                val res = adBlock.updateFilterLists()
+                btnUpdate.isEnabled = true
+                btnUpdate.text = "Update Lists"
+                res.onSuccess { count ->
+                    Toast.makeText(this@MainActivity, "Updated! $count rules active.", Toast.LENGTH_LONG).show()
+                    refreshState()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, err.message ?: "Update failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        dialog.show()
+    }
+
+    // ---- Tab Switcher Sheet ----
+    private fun showTabsSheet() {
+        activeWebView?.let { wv ->
+            tabManager.currentTab?.let { tabManager.captureThumbnail(it.id, wv) }
+        }
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_tabs, null)
+        dialog.setContentView(v)
+
+        val rv = v.findViewById<RecyclerView>(R.id.rvTabGrid)
+        val tvHeader = v.findViewById<TextView>(R.id.tvTabsHeader)
+        val btnUndo = v.findViewById<TextView>(R.id.btnUndoCloseTab)
+        val chipAll = v.findViewById<TextView>(R.id.chipTabAll)
+        val chipManga = v.findViewById<TextView>(R.id.chipTabManga)
+        val chipPrivate = v.findViewById<TextView>(R.id.chipTabPrivate)
+        var group = TabGroup.ALL
+
+        lateinit var adapter: TabGridAdapter
+        fun refreshGrid() {
+            val filtered = when (group) {
+                TabGroup.ALL -> tabManager.tabs.toList()
+                TabGroup.MANGA -> tabManager.tabs.filter { it.isMangaTab }
+                TabGroup.PRIVATE -> tabManager.tabs.filter { it.isPrivate }
+            }
+            tvHeader.text = "Tabs (${tabManager.tabs.size})"
+            btnUndo.visibility = if (store.closedTabs.isNotEmpty()) View.VISIBLE else View.GONE
+            adapter.submit(filtered, tabManager.currentTabId)
+
+            listOf(chipAll to TabGroup.ALL, chipManga to TabGroup.MANGA, chipPrivate to TabGroup.PRIVATE).forEach { (tv, g) ->
+                val active = group == g
+                tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip_inactive)
+                tv.setTextColor(if (active) Color.WHITE else getColor(R.color.text_secondary))
+            }
+        }
+
+        adapter = TabGridAdapter(
+            onSelect = { tab ->
+                dialog.dismiss()
+                tabManager.selectTab(tab.id)?.let { displayTab(it) }
+            },
+            onClose = { tab ->
+                val next = tabManager.closeTab(tab.id)
+                next?.let { displayTab(it) }
+                refreshGrid()
+            }
+        )
+        rv.layoutManager = GridLayoutManager(this, 2)
+        rv.adapter = adapter
+        refreshGrid()
+
+        chipAll.setOnClickListener { group = TabGroup.ALL; refreshGrid() }
+        chipManga.setOnClickListener { group = TabGroup.MANGA; refreshGrid() }
+        chipPrivate.setOnClickListener { group = TabGroup.PRIVATE; refreshGrid() }
+
+        btnUndo.setOnClickListener {
+            tabManager.undoCloseTab()?.let { displayTab(it) }
+            refreshGrid()
+        }
+
+        v.findViewById<View>(R.id.btnCloseAllTabs).setOnClickListener {
+            val fresh = tabManager.closeAllTabs()
+            displayTab(fresh)
+            dialog.dismiss()
+        }
+        v.findViewById<View>(R.id.btnNewTab).setOnClickListener {
+            dialog.dismiss()
+            displayTab(tabManager.createTab(BrowserTab.HOME_URL, isPrivate = false))
+        }
+        v.findViewById<View>(R.id.btnNewPrivateTab).setOnClickListener {
+            dialog.dismiss()
+            displayTab(tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true))
+        }
+
+        dialog.show()
+    }
+
+    // ---- Menu Sheet ----
+    private fun showMenuSheet() {
+        val tab = tabManager.currentTab ?: return
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_menu, null)
+        dialog.setContentView(v)
+
+        val ivBm = v.findViewById<ImageView>(R.id.ivMenuBookmark)
+        ivBm.setImageResource(if (store.isBookmarked(tab.url)) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outline)
+
+        v.findViewById<View>(R.id.menuQuickReader).setOnClickListener {
+            dialog.dismiss()
+            launchReaderFromCurrentPage(saveOfflineInstead = false)
+        }
+        v.findViewById<View>(R.id.menuQuickSaveManga).setOnClickListener {
+            dialog.dismiss()
+            if (tab.isHome) {
+                Toast.makeText(this, "Open a manga page first", Toast.LENGTH_SHORT).show()
+            } else {
+                store.upsertMangaProgress(
+                    url = tab.url,
+                    title = tab.title,
+                    chapterTitle = tab.lastChapterLabel.ifBlank { tab.title },
+                    scrollY = activeWebView?.scrollY ?: 0
+                )
+                tab.isMangaTab = true
+                store.saveTabs()
+                Toast.makeText(this, "Added to Manga Library!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        v.findViewById<View>(R.id.menuQuickBookmark).setOnClickListener {
+            if (!tab.isHome) {
+                val added = store.toggleBookmark(tab.title, tab.url)
+                ivBm.setImageResource(if (added) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outline)
+                Toast.makeText(this, if (added) "Bookmarked!" else "Removed bookmark", Toast.LENGTH_SHORT).show()
+            }
+        }
+        v.findViewById<View>(R.id.menuQuickOffline).setOnClickListener {
+            dialog.dismiss()
+            launchReaderFromCurrentPage(saveOfflineInstead = true)
+        }
+        v.findViewById<View>(R.id.menuQuickShare).setOnClickListener {
+            dialog.dismiss()
+            if (!tab.isHome) {
+                val i = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, tab.url)
+                }
+                startActivity(Intent.createChooser(i, "Share link"))
+            }
+        }
+
+        val container = v.findViewById<LinearLayout>(R.id.menuListContainer)
+        fun addMenuRow(icon: Int, label: String, tint: Int = R.color.text_primary, action: () -> Unit) {
+            val row = layoutInflater.inflate(R.layout.item_simple_row, container, false)
+            row.findViewById<ImageView>(R.id.ivRowIcon).apply {
+                setImageResource(icon)
+                setColorFilter(getColor(tint))
+            }
+            row.findViewById<TextView>(R.id.tvRowTitle).text = label
+            row.findViewById<TextView>(R.id.tvRowSubtitle).visibility = View.GONE
+            row.findViewById<View>(R.id.btnRowDelete).visibility = View.GONE
+            row.setOnClickListener {
+                dialog.dismiss()
+                action()
+            }
+            container.addView(row)
+        }
+
+        addMenuRow(R.drawable.ic_plus, "New Tab") { displayTab(tabManager.createTab(BrowserTab.HOME_URL)) }
+        addMenuRow(R.drawable.ic_incognito, "New Private Tab", R.color.accent_private) { displayTab(tabManager.createTab(BrowserTab.HOME_URL, isPrivate = true)) }
+        addMenuRow(R.drawable.ic_book, "Manga Library", R.color.accent_manga) { showLibrarySheet() }
+        addMenuRow(R.drawable.ic_download, "Offline Chapters") { showOfflineDownloadsSheet() }
+        addMenuRow(R.drawable.ic_history, "History") { showHistorySheet() }
+        addMenuRow(R.drawable.ic_bookmark, "Bookmarks") { showBookmarksSheet() }
+        addMenuRow(R.drawable.ic_scroll, if (isBrowserAutoScrolling) "Stop Auto-Scroll" else "Auto-Scroll Page", R.color.accent_manga) {
+            if (isBrowserAutoScrolling) stopBrowserAutoScroll() else startBrowserAutoScroll()
+        }
+        addMenuRow(R.drawable.ic_brightness, "Night Dimmer & Blue-Light Filter", R.color.accent_amber) { showDimmerDialog() }
+        addMenuRow(R.drawable.ic_zap, "Element Zapper (Hide Any Ad)", R.color.accent_shield) {
+            if (!tab.isHome) setZapperMode(true)
+        }
+        addMenuRow(R.drawable.ic_desktop, if (tab.isDesktopMode) "Mobile Site" else "Desktop Site") {
+            tab.isDesktopMode = !tab.isDesktopMode
+            tabManager.refreshAllWebViewShields()
+            activeWebView?.reload()
+        }
+        addMenuRow(R.drawable.ic_search, "Find in Page") {
+            binding.findBar.visibility = View.VISIBLE
+            binding.etFindQuery.requestFocus()
+            showKeyboard(binding.etFindQuery)
+        }
+        addMenuRow(R.drawable.ic_settings, "Settings") { showSettingsDialog() }
+
+        dialog.show()
+    }
+
+    // ---- Manga Library Sheet ----
+    private fun showLibrarySheet() {
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
+        dialog.setContentView(v)
+
+        v.findViewById<TextView>(R.id.tvModalTitle).text = "Manga Library"
+        val btnAction = v.findViewById<TextView>(R.id.btnModalAction)
+        btnAction.visibility = View.VISIBLE
+        btnAction.text = "+ Add"
+        val etSearch = v.findViewById<EditText>(R.id.etModalSearch)
+        etSearch.visibility = View.VISIBLE
+        etSearch.hint = "Search your library..."
+        val chipScroll = v.findViewById<View>(R.id.chipScroll)
+        chipScroll.visibility = View.VISIBLE
+        val chipRow = v.findViewById<LinearLayout>(R.id.chipRow)
+        val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
+        val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
+
+        var filterStatus: ReadingStatus? = null
+        var onlyFav = false
+        var query = ""
+
+        lateinit var adapter: MangaLibraryAdapter
+        fun refresh() {
+            val list = store.library.filter { item ->
+                val matchQ = query.isBlank() || item.title.contains(query, true) || item.lastChapterTitle.contains(query, true)
+                val matchS = if (onlyFav) item.isFavorite else (filterStatus == null || item.status == filterStatus)
+                matchQ && matchS
+            }.sortedByDescending { it.lastReadTime }
+            adapter.submit(list)
+            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+            tvEmpty.text = "No manga saved yet.\nTap Reader or 'Track' on any manga page!"
+        }
+
+        fun buildChips() {
+            chipRow.removeAllViews()
+            val specs = listOf<Pair<String, () -> Unit>>(
+                "All" to { filterStatus = null; onlyFav = false },
+                "Reading" to { filterStatus = ReadingStatus.READING; onlyFav = false },
+                "Plan" to { filterStatus = ReadingStatus.PLAN_TO_READ; onlyFav = false },
+                "Done" to { filterStatus = ReadingStatus.COMPLETED; onlyFav = false },
+                "Favorites" to { filterStatus = null; onlyFav = true }
+            )
+            specs.forEach { (label, onClick) ->
+                val tv = TextView(this).apply {
+                    text = label
+                    textSize = 12f
+                    setPadding(32, 14, 32, 14)
+                    val isSelected = (label == "All" && filterStatus == null && !onlyFav) ||
+                        (label == "Favorites" && onlyFav) ||
+                        (label == "Reading" && filterStatus == ReadingStatus.READING) ||
+                        (label == "Plan" && filterStatus == ReadingStatus.PLAN_TO_READ) ||
+                        (label == "Done" && filterStatus == ReadingStatus.COMPLETED)
+                    setBackgroundResource(if (isSelected) R.drawable.bg_chip_active else R.drawable.bg_chip_inactive)
+                    setTextColor(if (isSelected) Color.WHITE else getColor(R.color.text_secondary))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = 14 }
+                    setOnClickListener {
+                        onClick()
+                        buildChips()
+                        refresh()
+                    }
+                }
+                chipRow.addView(tv)
+            }
+        }
+
+        adapter = MangaLibraryAdapter(
+            onClick = { item ->
+                dialog.dismiss()
+                val url = item.lastReadUrl.ifBlank { item.sourceUrl }
+                val tab = tabManager.createTab(url, isPrivate = false, switchTo = true)
+                tab.isMangaTab = true
+                displayTab(tab)
+            },
+            onFavToggle = { item ->
+                item.isFavorite = !item.isFavorite
+                store.saveLibrary()
+                refresh()
+            },
+            onDelete = { item ->
+                store.library.remove(item)
+                store.saveLibrary()
+                refresh()
+                refreshHomeDashboard()
+            },
+            onLongClick = { item ->
+                val statuses = ReadingStatus.values()
+                AlertDialog.Builder(this)
+                    .setTitle("${item.title} — Status")
+                    .setItems(statuses.map { it.label }.toTypedArray()) { _, i ->
+                        item.status = statuses[i]
+                        store.saveLibrary()
+                        refresh()
+                    }.show()
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.adapter = adapter
+        buildChips()
+        refresh()
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                query = s?.toString().orEmpty()
+                refresh()
+            }
+        })
+
+        btnAction.setOnClickListener {
+            val cur = tabManager.currentTab
+            if (cur != null && !cur.isHome) {
+                store.upsertMangaProgress(cur.url, cur.title, cur.lastChapterLabel.ifBlank { cur.title })
+                refresh()
+                Toast.makeText(this, "Added current page to Library!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Open a manga website first to track it", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        dialog.show()
+    }
+
+    // ---- History Sheet ----
+    private fun showHistorySheet() {
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
+        dialog.setContentView(v)
+        v.findViewById<TextView>(R.id.tvModalTitle).text = "History"
+        val btnClear = v.findViewById<TextView>(R.id.btnModalAction)
+        btnClear.visibility = View.VISIBLE
+        btnClear.text = "Clear All"
+        val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
+        val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
+        val etSearch = v.findViewById<EditText>(R.id.etModalSearch)
+        etSearch.visibility = View.VISIBLE
+        etSearch.hint = "Search history..."
+
+        var q = ""
+        lateinit var adapter: SimpleRowAdapter
+        fun refresh() {
+            val list = store.history.filter {
+                q.isBlank() || it.title.contains(q, true) || it.url.contains(q, true)
+            }
+            adapter.submit(list.map { Triple(it.title, it.url, if (it.isManga) R.drawable.ic_book else R.drawable.ic_history) })
+            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+            tvEmpty.text = "No browsing history yet."
+        }
+        adapter = SimpleRowAdapter(
+            showDelete = true,
+            onClick = { item -> dialog.dismiss(); loadUrlInCurrentTab(item.second) },
+            onDelete = { item ->
+                store.history.removeAll { it.url == item.second }
+                store.saveHistory()
+                refresh()
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.adapter = adapter
+        refresh()
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                q = s?.toString().orEmpty()
+                refresh()
+            }
+        })
+        btnClear.setOnClickListener {
+            store.clearAllHistory()
+            refresh()
+        }
+        dialog.show()
+    }
+
+    // ---- Bookmarks Sheet ----
+    private fun showBookmarksSheet() {
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
+        dialog.setContentView(v)
+        v.findViewById<TextView>(R.id.tvModalTitle).text = "Bookmarks"
+        val btnAdd = v.findViewById<TextView>(R.id.btnModalAction)
+        btnAdd.visibility = View.VISIBLE
+        btnAdd.text = "+ Add"
+        val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
+        val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
+
+        lateinit var adapter: SimpleRowAdapter
+        fun refresh() {
+            val list = store.bookmarks
+            adapter.submit(list.map { Triple(it.title, it.url, R.drawable.ic_bookmark) })
+            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        }
+        adapter = SimpleRowAdapter(
+            showDelete = true,
+            onClick = { item -> dialog.dismiss(); loadUrlInCurrentTab(item.second) },
+            onDelete = { item ->
+                store.bookmarks.removeAll { it.url == item.second }
+                store.saveBookmarks()
+                refresh()
+                refreshHomeDashboard()
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.adapter = adapter
+        refresh()
+
+        btnAdd.setOnClickListener {
+            dialog.dismiss()
+            showAddBookmarkDialog()
+        }
+        dialog.show()
+    }
+
+    // ---- Offline Downloads Sheet ----
+    private fun showOfflineDownloadsSheet() {
+        val dialog = BottomSheetDialog(this)
+        val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
+        dialog.setContentView(v)
+        v.findViewById<TextView>(R.id.tvModalTitle).text = "Offline Chapters"
+        val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
+        val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
+
+        lateinit var adapter: SimpleRowAdapter
+        fun refresh() {
+            val list = store.offlineChapters
+            adapter.submit(list.map { ch ->
+                val mb = String.format(Locale.US, "%.1f MB", ch.downloadedBytes / (1024.0 * 1024.0))
+                val status = if (ch.isComplete) "${ch.imagePaths.size} pages • $mb" else "Downloading..."
+                Triple("${ch.mangaTitle} — ${ch.chapterTitle}", status, R.drawable.ic_download)
+            })
+            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+            tvEmpty.text = "No offline chapters saved yet.\nOpen any manga chapter & tap Save Ch.!"
+        }
+        adapter = SimpleRowAdapter(
+            showDelete = true,
+            onClick = { item ->
+                val ch = store.offlineChapters.firstOrNull { "${it.mangaTitle} — ${it.chapterTitle}" == item.first }
+                if (ch != null && ch.imagePaths.isNotEmpty()) {
+                    dialog.dismiss()
+                    ReaderSession.currentChapter = ExtractedChapter(
+                        sourceUrl = ch.sourceUrl,
+                        chapterTitle = ch.chapterTitle,
+                        mangaTitle = ch.mangaTitle,
+                        coverUrl = ch.coverUrl,
+                        imageUrls = ch.imagePaths,
+                        prevChapterUrl = ch.prevChapterUrl,
+                        nextChapterUrl = ch.nextChapterUrl,
+                        isOffline = true,
+                        offlineChapterId = ch.id
+                    )
+                    startActivity(Intent(this, MangaReaderActivity::class.java))
+                }
+            },
+            onDelete = { item ->
+                val ch = store.offlineChapters.firstOrNull { "${it.mangaTitle} — ${it.chapterTitle}" == item.first }
+                if (ch != null) {
+                    store.deleteOfflineChapter(ch)
+                    refresh()
+                }
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.adapter = adapter
+        refresh()
+        dialog.show()
+    }
+
+    private fun showAddBookmarkDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(50, 20, 50, 10)
+        }
+        val etTitle = EditText(this).apply { hint = "Shortcut Name" }
+        val etUrl = EditText(this).apply { hint = "https://..." }
+        val cur = tabManager.currentTab
+        if (cur != null && !cur.isHome) {
+            etTitle.setText(cur.title)
+            etUrl.setText(cur.url)
+        }
+        box.addView(etTitle)
+        box.addView(etUrl)
+        AlertDialog.Builder(this)
+            .setTitle("Add Quick Access / Bookmark")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val t = etTitle.text.toString().trim()
+                val u = toNavigableUrl(etUrl.text.toString().trim())
+                if (u.isNotBlank()) {
+                    store.bookmarks.add(0, Bookmark(title = t.ifBlank { store.domainOf(u) }, url = u))
+                    store.saveBookmarks()
+                    refreshHomeDashboard()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDimmerDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(54, 24, 54, 16)
+        }
+        val tvDim = TextView(this).apply {
+            text = "Extra Dark Dimmer: ${(store.settings.dimmerAlpha * 100).toInt()}%"
+            setTextColor(getColor(R.color.text_primary))
+        }
+        val sbDim = SeekBar(this).apply {
+            max = 75
+            progress = (store.settings.dimmerAlpha * 100).toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    store.settings.dimmerAlpha = p / 100f
+                    tvDim.text = "Extra Dark Dimmer: $p%"
+                    applyGlobalVisualOverlays()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) { store.saveSettings() }
+            })
+        }
+        val tvWarm = TextView(this).apply {
+            text = "Blue-Light Warmth: ${(store.settings.warmthAlpha * 100).toInt()}%"
+            setTextColor(getColor(R.color.text_primary))
+            setPadding(0, 24, 0, 0)
+        }
+        val sbWarm = SeekBar(this).apply {
+            max = 45
+            progress = (store.settings.warmthAlpha * 100).toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    store.settings.warmthAlpha = p / 100f
+                    tvWarm.text = "Blue-Light Warmth: $p%"
+                    applyGlobalVisualOverlays()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) { store.saveSettings() }
+            })
+        }
+        box.addView(tvDim); box.addView(sbDim); box.addView(tvWarm); box.addView(sbWarm)
+        AlertDialog.Builder(this)
+            .setTitle("Night Reading Filter")
+            .setView(box)
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Reset") { _, _ ->
+                store.settings.dimmerAlpha = 0f
+                store.settings.warmthAlpha = 0f
+                store.saveSettings()
+                applyGlobalVisualOverlays()
+            }
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        val engines = SearchEngine.values()
+        val items = arrayOf(
+            "Search Engine: ${store.settings.searchEngine.label}",
+            "Auto-Detect Manga Chapters: ${if (store.settings.autoDetectManga) "ON" else "OFF"}",
+            "Remember Reading Scroll Position: ${if (store.settings.autoRememberScroll) "ON" else "OFF"}",
+            "Restore Open Tabs on Restart: ${if (store.settings.restoreTabsOnStart) "ON" else "OFF"}",
+            "Clear Browsing History & Cookies",
+            "Clear Manga Image Cache",
+            "About KuroShield (Local Only — No Sync)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> AlertDialog.Builder(this)
+                        .setTitle("Default Search Engine")
+                        .setItems(engines.map { it.label }.toTypedArray()) { _, i ->
+                            store.settings.searchEngine = engines[i]
+                            store.saveSettings()
+                        }.show()
+                    1 -> {
+                        store.settings.autoDetectManga = !store.settings.autoDetectManga
+                        store.saveSettings()
+                        Toast.makeText(this, "Auto-detect Manga: ${store.settings.autoDetectManga}", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        store.settings.autoRememberScroll = !store.settings.autoRememberScroll
+                        store.saveSettings()
+                        Toast.makeText(this, "Remember scroll: ${store.settings.autoRememberScroll}", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        store.settings.restoreTabsOnStart = !store.settings.restoreTabsOnStart
+                        store.saveSettings()
+                        Toast.makeText(this, "Restore tabs: ${store.settings.restoreTabsOnStart}", Toast.LENGTH_SHORT).show()
+                    }
+                    4 -> {
+                        store.clearAllHistory()
+                        store.clearAllScrollPositions()
+                        CookieManager.getInstance().removeAllCookies(null)
+                        WebStorage.getInstance().deleteAllData()
+                        Toast.makeText(this, "Cleared local browsing data", Toast.LENGTH_SHORT).show()
+                    }
+                    5 -> {
+                        app.imageLoader.clearDiskCache()
+                        Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
+                    }
+                    6 -> AlertDialog.Builder(this)
+                        .setTitle("KuroShield v1.0")
+                        .setMessage("Brave-style ad, tracker & popup blocker built on top of a fast tabbed browser with a full native Manga Reader.\n\n• ${adBlock.ruleCount} active blocking rules\n• ${store.settings.totalBlockedAllTime} total blocked\n• 100% on-device local storage (no account, no cloud, no laptop sync).")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }.show()
+    }
+
+    // ---- Helpers ----
+    private fun toNavigableUrl(input: String): String {
+        val raw = input.trim()
+        if (raw.isEmpty()) return BrowserTab.HOME_URL
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("about:")) return raw
+        if (Patterns.WEB_URL.matcher(raw).matches() && !raw.contains(" ")) {
+            return "https://$raw"
+        }
+        return store.settings.searchEngine.searchUrl + Uri.encode(raw)
+    }
+
+    private fun extractUrlOrQuery(text: String): String {
+        val matcher = Patterns.WEB_URL.matcher(text)
+        return if (matcher.find()) {
+            val u = matcher.group()
+            if (u.startsWith("http")) u else "https://$u"
+        } else {
+            toNavigableUrl(text)
+        }
+    }
+
+    private fun formatCompact(n: Long): String = when {
+        n < 1000 -> n.toString()
+        n < 1_000_000 -> String.format(Locale.US, "%.1fk", n / 1000.0)
+        else -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+    }
+
+    private fun showKeyboard(v: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideKeyboard(v: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        stopBrowserAutoScroll()
+        tabManager.saveAllScrollPositions()
+        store.saveSettings()
+    }
+
+    override fun onDestroy() {
+        stopBrowserAutoScroll()
+        tabManager.destroyAll()
+        super.onDestroy()
+    }
+
+    // ---- RecyclerView Adapters ----
+    private inner class SpeedDialAdapter(
+        private val onClick: (Bookmark) -> Unit,
+        private val onLongClick: (Bookmark) -> Unit
+    ) : RecyclerView.Adapter<SpeedDialAdapter.VH>() {
+        private var items: List<Bookmark> = emptyList()
+        fun submit(list: List<Bookmark>) { items = list; notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val badge: TextView = v.findViewById(R.id.tvDialBadge)
+            val title: TextView = v.findViewById(R.id.tvDialTitle)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_speed_dial, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val bm = items[position]
+            holder.title.text = bm.title
+            holder.badge.text = bm.title.take(1).uppercase()
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 32f
+                setColor(bm.accentColor)
+            }
+            holder.badge.background = bg
+            holder.itemView.setOnClickListener { onClick(bm) }
+            holder.itemView.setOnLongClickListener { onLongClick(bm); true }
+        }
+    }
+
+    private inner class ContinueAdapter(
+        private val onClick: (MangaItem) -> Unit
+    ) : RecyclerView.Adapter<ContinueAdapter.VH>() {
+        private var items: List<MangaItem> = emptyList()
+        fun submit(list: List<MangaItem>) { items = list; notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val cover: ImageView = v.findViewById(R.id.ivContinueCover)
+            val progress: TextView = v.findViewById(R.id.tvContinueProgress)
+            val title: TextView = v.findViewById(R.id.tvContinueTitle)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_continue_card, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val m = items[position]
+            holder.title.text = m.title
+            holder.progress.text = if (m.totalPages > 0) "p.${m.lastPageIndex + 1}/${m.totalPages}" else "Ch.${m.chaptersRead}"
+            holder.cover.setImageDrawable(null)
+            holder.cover.tag = m.coverUrl
+            if (m.coverUrl.isNotBlank()) {
+                lifecycleScope.launch {
+                    val bmp = app.imageLoader.loadBitmap(m.coverUrl, m.sourceUrl, maxWidth = 360, maxHeight = 480)
+                    if (holder.cover.tag == m.coverUrl && bmp != null) holder.cover.setImageBitmap(bmp)
+                }
+            }
+            holder.itemView.setOnClickListener { onClick(m) }
+        }
+    }
+
+    private inner class TabGridAdapter(
+        private val onSelect: (BrowserTab) -> Unit,
+        private val onClose: (BrowserTab) -> Unit
+    ) : RecyclerView.Adapter<TabGridAdapter.VH>() {
+        private var items: List<BrowserTab> = emptyList()
+        private var activeId: String = ""
+        fun submit(list: List<BrowserTab>, selectedId: String) {
+            items = list; activeId = selectedId; notifyDataSetChanged()
+        }
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val root: View = v.findViewById(R.id.tabCardRoot)
+            val icon: ImageView = v.findViewById(R.id.ivTabIcon)
+            val title: TextView = v.findViewById(R.id.tvTabTitle)
+            val close: ImageButton = v.findViewById(R.id.btnCloseTab)
+            val thumb: ImageView = v.findViewById(R.id.ivTabThumb)
+            val badge: TextView = v.findViewById(R.id.tvTabBadge)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_tab_card, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val tab = items[position]
+            holder.root.setBackgroundResource(if (tab.id == activeId) R.drawable.bg_card_selected else R.drawable.bg_card)
+            holder.title.text = tab.title.ifBlank { store.domainOf(tab.url).ifBlank { "New Tab" } }
+            holder.icon.setImageResource(if (tab.isPrivate) R.drawable.ic_incognito else R.drawable.ic_shield_full)
+            holder.icon.setColorFilter(getColor(if (tab.isPrivate) R.color.accent_private else R.color.accent_shield))
+            val bmp = tabManager.getThumbnail(tab.id)
+            if (bmp != null && !bmp.isRecycled) {
+                holder.thumb.setImageBitmap(bmp)
+            } else {
+                holder.thumb.setImageDrawable(null)
+            }
+            when {
+                tab.isPrivate -> {
+                    holder.badge.visibility = View.VISIBLE
+                    holder.badge.text = "PRIVATE"
+                    holder.badge.setTextColor(getColor(R.color.accent_private))
+                }
+                tab.isMangaTab -> {
+                    holder.badge.visibility = View.VISIBLE
+                    holder.badge.text = "MANGA"
+                    holder.badge.setTextColor(getColor(R.color.accent_manga))
+                }
+                else -> holder.badge.visibility = View.GONE
+            }
+            holder.itemView.setOnClickListener { onSelect(tab) }
+            holder.close.setOnClickListener { onClose(tab) }
+        }
+    }
+
+    private inner class MangaLibraryAdapter(
+        private val onClick: (MangaItem) -> Unit,
+        private val onFavToggle: (MangaItem) -> Unit,
+        private val onDelete: (MangaItem) -> Unit,
+        private val onLongClick: (MangaItem) -> Unit
+    ) : RecyclerView.Adapter<MangaLibraryAdapter.VH>() {
+        private var items: List<MangaItem> = emptyList()
+        fun submit(list: List<MangaItem>) { items = list; notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val cover: ImageView = v.findViewById(R.id.ivMangaCover)
+            val title: TextView = v.findViewById(R.id.tvMangaTitle)
+            val chapter: TextView = v.findViewById(R.id.tvMangaChapter)
+            val meta: TextView = v.findViewById(R.id.tvMangaMeta)
+            val fav: ImageButton = v.findViewById(R.id.btnMangaFav)
+            val del: ImageButton = v.findViewById(R.id.btnMangaDelete)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_manga_row, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val m = items[position]
+            holder.title.text = m.title
+            val pg = if (m.totalPages > 0) " • Page ${m.lastPageIndex + 1}/${m.totalPages}" else ""
+            holder.chapter.text = (m.lastChapterTitle.ifBlank { "Last read" }) + pg
+            val date = SimpleDateFormat("MMM d", Locale.US).format(Date(m.lastReadTime))
+            holder.meta.text = "${m.status.label} • ${store.domainOf(m.sourceUrl)} • $date"
+            holder.fav.setColorFilter(getColor(if (m.isFavorite) R.color.accent_danger else R.color.text_muted))
+            holder.cover.setImageDrawable(null)
+            holder.cover.tag = m.coverUrl
+            if (m.coverUrl.isNotBlank()) {
+                lifecycleScope.launch {
+                    val bmp = app.imageLoader.loadBitmap(m.coverUrl, m.sourceUrl, maxWidth = 220, maxHeight = 320)
+                    if (holder.cover.tag == m.coverUrl && bmp != null) holder.cover.setImageBitmap(bmp)
+                }
+            }
+            holder.itemView.setOnClickListener { onClick(m) }
+            holder.itemView.setOnLongClickListener { onLongClick(m); true }
+            holder.fav.setOnClickListener { onFavToggle(m) }
+            holder.del.setOnClickListener { onDelete(m) }
+        }
+    }
+
+    private inner class SimpleRowAdapter(
+        private val showDelete: Boolean,
+        private val onClick: (Triple<String, String, Int>) -> Unit,
+        private val onDelete: ((Triple<String, String, Int>) -> Unit)? = null
+    ) : RecyclerView.Adapter<SimpleRowAdapter.VH>() {
+        private var items: List<Triple<String, String, Int>> = emptyList()
+        fun submit(list: List<Triple<String, String, Int>>) { items = list; notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val icon: ImageView = v.findViewById(R.id.ivRowIcon)
+            val title: TextView = v.findViewById(R.id.tvRowTitle)
+            val sub: TextView = v.findViewById(R.id.tvRowSubtitle)
+            val del: ImageButton = v.findViewById(R.id.btnRowDelete)
+        }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_simple_row, parent, false))
+        override fun getItemCount() = items.size
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val item = items[position]
+            holder.title.text = item.first
+            holder.sub.text = item.second
+            holder.icon.setImageResource(item.third)
+            holder.del.visibility = if (showDelete) View.VISIBLE else View.GONE
+            holder.itemView.setOnClickListener { onClick(item) }
+            holder.del.setOnClickListener { onDelete?.invoke(item) }
+        }
+    }
+}

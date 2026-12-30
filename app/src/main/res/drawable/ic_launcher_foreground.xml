@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer shield in blazing ember orange -->
+    <path
+        android:fillColor="#FF5A1F"
+        android:pathData="M54,20 L80,30 L78,56 C76,72 65,83 54,88 C43,83 32,72 30,56 L28,30 Z" />
+    <!-- Inner dark shield cutout -->
+    <path
+        android:fillColor="#13131A"
+        android:pathData="M54,27 L73,34.5 L71.5,55 C70,67 61.5,76 54,80.5 C46.5,76 38,67 36.5,55 L35,34.5 Z" />
+    <!-- Stylized open manga book pages inside shield -->
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M53,42 C48,39 42,40 39,42 L39,62 C43,60 48,59 53,62 Z" />
+    <path
+        android:fillColor="#F4F4F7"
+        android:pathData="M55,42 C60,39 66,40 69,42 L69,62 C65,60 60,59 55,62 Z" />
+</vector>

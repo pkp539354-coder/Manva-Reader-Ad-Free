@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KuroShield</string>
+    <string name="search_or_type_url">Search or enter website URL</string>
+    <string name="shields_active">Shields UP</string>
+    <string name="shields_paused">Shields DOWN</string>
+    <string name="reader_mode">Reader Mode</string>
+    <string name="manga_library">Library</string>
+    <string name="new_tab">New Tab</string>
+    <string name="private_tab">Private Tab</string>
+</resources>
