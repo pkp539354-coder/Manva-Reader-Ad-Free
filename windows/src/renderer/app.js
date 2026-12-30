@@ -358,7 +358,7 @@ function openBookmarksPanel() {
 }
 
 function openMenuPanel() {
-  openModal('KuroShield Menu & Tools', (body) => {
+  openModal('P K Reader Menu & Tools', (body) => {
     body.innerHTML = `
       <div class="btn-row">
         <button id="mCbz" class="primary-btn">Open Local CBZ / ZIP</button>
@@ -478,7 +478,25 @@ async function openSyncPanel() {
     });
 
     body.querySelector('#sySave').onclick = async () => {
-      const res = await window.kuroUI.updateSyncConfig(collectPatch());
+      const patch = collectPatch();
+      if (patch.token && !patch.gistId) {
+        const btn = body.querySelector('#sySave');
+        btn.disabled = true; btn.textContent = 'Creating Gist...';
+        const res = await window.kuroUI.createSyncGist(patch.token, patch.passphrase);
+        btn.disabled = false; btn.textContent = 'Save & Connect';
+        if (res.ok) {
+          body.querySelector('#syId').value = res.gistId;
+          body.querySelector('#syOn').checked = true;
+          await window.kuroUI.updateSyncConfig({ ...patch, gistId: res.gistId, enabled: true });
+          body.querySelector('#syncStatusTxt').textContent = `Created & synced! Gist ID: ${res.gistId}`;
+          showToast('Secret Gist created! Copy Gist ID to Android.');
+        } else {
+          body.querySelector('#syncStatusTxt').textContent = `Error: ${res.error}`;
+          showToast(res.error || 'Failed to create Gist');
+        }
+        return;
+      }
+      const res = await window.kuroUI.updateSyncConfig(patch);
       body.querySelector('#syncStatusTxt').textContent = res?.statusMessage || 'Saved';
       showToast(res?.enabled && res?.configured ? 'Sync enabled!' : 'Sync settings saved');
     };

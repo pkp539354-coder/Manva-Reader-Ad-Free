@@ -91,7 +91,7 @@ function httpsJsonRequest(method, urlStr, token, bodyObj = null) {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
           'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'KuroShield-Windows/1.7.0',
+          'User-Agent': 'PKReader-Windows/1.8.0',
           ...(payload
             ? {
                 'Content-Type': 'application/json; charset=utf-8',
@@ -364,7 +364,7 @@ class GistSyncEngine {
       const payload = this._buildPayload();
       const envelope = wrapEnvelope(payload, passphrase);
       const { code, text } = await httpsJsonRequest('POST', 'https://api.github.com/gists', cleanToken, {
-        description: 'KuroShield Encrypted Sync (Private)',
+        description: 'P K Reader Encrypted Sync (Private)',
         public: false,
         files: { [GIST_FILENAME]: { content: envelope } }
       });

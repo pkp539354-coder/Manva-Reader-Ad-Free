@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">KuroShield</string>
+    <string name="app_name">P K Reader</string>
     <string name="search_or_type_url">Search or enter website URL</string>
     <string name="shields_active">Shields UP</string>
     <string name="shields_paused">Shields DOWN</string>

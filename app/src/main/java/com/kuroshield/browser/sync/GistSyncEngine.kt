@@ -162,7 +162,7 @@ class GistSyncEngine(
             val envelope = wrapEnvelope(payload, passphrase)
 
             val body = JSONObject().apply {
-                put("description", "KuroShield Encrypted Sync (Private)")
+                put("description", "P K Reader Encrypted Sync (Private)")
                 put("public", false)
                 put(
                     "files",
@@ -511,7 +511,7 @@ class GistSyncEngine(
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "KuroShield-Android/1.7.0")
+            setRequestProperty("User-Agent", "PKReader-Android/1.8.0")
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")

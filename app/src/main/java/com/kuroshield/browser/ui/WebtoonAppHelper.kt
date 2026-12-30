@@ -45,7 +45,7 @@ object WebtoonAppHelper {
         if (!installed) {
             AlertDialog.Builder(context)
                 .setTitle("WEBTOON App Not Installed")
-                .setMessage("Install the official WEBTOON app from Google Play to open this series directly in WEBTOON, or open it in KuroShield's ad-free browser.")
+                .setMessage("Install the official WEBTOON app from Google Play to open this series directly in WEBTOON, or open it in P K Reader's ad-free browser.")
                 .setPositiveButton("Install WEBTOON") { _, _ ->
                     try {
                         context.startActivity(

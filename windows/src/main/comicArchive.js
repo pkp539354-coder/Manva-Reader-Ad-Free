@@ -16,7 +16,7 @@ function toFileUrl(filePath) {
 
 /**
  * YACReader bonus: open local .cbz / .zip comic archives or image folders
- * right inside the same KuroShield reader with loupe zoom, filters, and double-page spread!
+ * right inside the same P K Reader reader with loupe zoom, filters, and double-page spread!
  */
 function openLocalArchive(filePath) {
   const ext = path.extname(filePath).toLowerCase();

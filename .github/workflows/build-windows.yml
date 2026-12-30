@@ -50,19 +50,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          NOTES="## KuroShield for Windows PC (YACReader Edition)
-          - **KuroShield-Windows-Portable.exe**: No installation needed — just download and double-click!
-          - **KuroShield-Windows-1.0.0-Setup.exe**: Standard Windows installer with Desktop & Start Menu shortcuts.
+          NOTES="## P K Reader for Windows PC (YACReader Edition)
+          - **P-K-Reader-Windows-Portable.exe**: No installation needed — just download and double-click!
+          - **P-K-Reader-Windows-Setup.exe**: Standard Windows installer with Desktop & Start Menu shortcuts.
 
-          ### Signature YACReader Features on ANY Live Website
-          - **Middle Mouse Button Magnifying Glass (Loupe):** Hold (or toggle) Middle Mouse or press \`M\` for a crisp zoomed loupe (scroll wheel adjusts \`1.5x\`–\`5.0x\`, \`Shift+M\` switches Circle/Rectangle, \`[\`/\`]\` resizes). Works over both high-res \`<img>\` panels and \`<canvas>\` readers!
-          - **Live Image Adjustments (\`I\`):** Brightness, Contrast, Saturation, Sepia, Warmth, Extra-Dark Dimmer, Sharpen, Night Invert (\`D\`), plus *Normal / Crisp Ink / Paper Sepia / Night Dark* presets.
-          - **Native Reader Overlay (\`Alt+R\`) + Local CBZ/ZIP/Folder Reader (\`Ctrl+O\`):** Webtoon Vertical, Manga RTL, Comic LTR, and **Double-Page Spread**.
-          - **Brave-Style Shields Ad Blocker:** 3,806 bundled ad, tracker & popunder rules, Element Zapper, seamless Webtoon ad-gap collapser, and live filter list updates.
-          - **Zero-UI Fullscreen (\`F\` / \`F11\`):** Move mouse to top edge or bottom-right corner to reveal controls.
-          - **100% Local Only:** No login, no cloud, no sync."
+          ### Highlights
+          - **Encrypted Phone ↔ PC Sync** (default every 10 mins, configurable 1–60 mins; works on 4G/5G mobile data & hotspot).
+          - **Middle Mouse Button Magnifying Glass (Loupe)**, **Live Image Adjustments (\`I\`)**, **Double-Page Spread (\`Alt+R\`)**, **Local CBZ/ZIP/Folder (\`Ctrl+O\`)**.
+          - **Brave/uBlock Shields Ad Blocker** (81,122 built-in rules) & **Zero-UI Fullscreen (\`F\` / \`F11\`)**."
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "KuroShield ${TAG} — Android & Windows (YACReader Edition)" --notes "$NOTES"
+            gh release create "$TAG" --title "P K Reader ${TAG} — Android & Windows" --notes "$NOTES"
           fi
           gh release upload "$TAG" dist/*.exe --clobber

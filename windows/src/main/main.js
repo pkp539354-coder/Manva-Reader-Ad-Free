@@ -824,7 +824,7 @@ function createWindow() {
     minHeight: 560,
     show: false,
     frame: false,
-    title: 'KuroShield — Manva Reader Ad-Free',
+    title: 'P K Reader',
     backgroundColor: '#0e0e13',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     webPreferences: {
@@ -847,7 +847,7 @@ function createWindow() {
 
   mainWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html')).catch((e) => {
     logCrash('loadFile', e);
-    dialog.showErrorBox('KuroShield Startup Error', String(e));
+    dialog.showErrorBox('P K Reader Startup Error', String(e));
   });
 
   mainWin.on('resize', layoutActiveView);
@@ -936,7 +936,7 @@ if (!gotLock) {
       setTimeout(clearStartMarker, 5000);
     } catch (e) {
       logCrash('whenReady', e);
-      dialog.showErrorBox('KuroShield Failed to Start', `${e?.message || e}\n\nCrash log: ${crashLogPath}`);
+      dialog.showErrorBox('P K Reader Failed to Start', `${e?.message || e}\n\nCrash log: ${crashLogPath}`);
       app.quit();
     }
   });

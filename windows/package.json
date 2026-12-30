@@ -1,10 +1,10 @@
 {
   "name": "kuroshield-windows",
-  "productName": "KuroShield",
-  "version": "1.7.1",
-  "description": "Manva Reader Ad-Free for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features and encrypted Android↔PC live tab sync.",
+  "productName": "P K Reader",
+  "version": "1.8.0",
+  "description": "P K Reader for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features and encrypted Android↔PC live tab sync.",
   "main": "src/main/main.js",
-  "author": "KuroShield",
+  "author": "P K Reader",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -20,7 +20,7 @@
   },
   "build": {
     "appId": "com.kuroshield.desktop",
-    "productName": "KuroShield",
+    "productName": "P K Reader",
     "directories": {
       "output": "dist"
     },
@@ -43,16 +43,16 @@
       ]
     },
     "nsis": {
-      "artifactName": "KuroShield-Windows-${version}-Setup.${ext}",
+      "artifactName": "P-K-Reader-Windows-${version}-Setup.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "KuroShield Manhwa Browser"
+      "shortcutName": "P K Reader"
     },
     "portable": {
-      "artifactName": "KuroShield-Windows-Portable.exe",
+      "artifactName": "P-K-Reader-Windows-Portable.exe",
       "requestExecutionLevel": "user"
     }
   }

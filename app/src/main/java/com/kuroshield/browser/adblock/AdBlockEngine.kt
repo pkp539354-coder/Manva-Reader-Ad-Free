@@ -241,7 +241,7 @@ class AdBlockEngine(
             lower.endsWith(".js") || lower.contains(".js?") ->
                 WebResourceResponse(
                     "application/javascript", "utf-8", 200, "OK", headers,
-                    ByteArrayInputStream("/* blocked by KuroShield */".toByteArray(Charsets.UTF_8))
+                    ByteArrayInputStream("/* blocked by P K Reader */".toByteArray(Charsets.UTF_8))
                 )
             lower.endsWith(".css") || lower.contains(".css?") ->
                 WebResourceResponse(
@@ -301,7 +301,7 @@ class AdBlockEngine(
                     val conn = (URL(src).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 10_000
                         readTimeout = 15_000
-                        setRequestProperty("User-Agent", "KuroShield-Android/1.0")
+                        setRequestProperty("User-Agent", "PKReader-Android/1.8.0")
                     }
                     if (conn.responseCode in 200..299) {
                         conn.inputStream.bufferedReader().useLines { lines ->
