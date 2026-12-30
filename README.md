@@ -4,11 +4,13 @@ An Android **tabbed browser** with **Brave-style Shields ad, tracker, and popup 
 
 ## Download APK
 
-Grab the latest installable APK from the **[Releases](../../releases/latest)** page (`KuroShield.apk`, ~6.0 MB, Android 8.0+).
+**[Download KuroShield.apk (v1.0.0, 6.0 MB, Android 8.0+)](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/raw/main/releases/KuroShield.apk)**
+
+*(You can also find it inside [`releases/KuroShield.apk`](releases/KuroShield.apk) or on the [Releases](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.0.0) page.)*
 
 ### How to install on your Android phone
-1. Open the **Releases** page on your phone and download `KuroShield.apk`.
-2. Tap the downloaded APK file.
+1. Tap the **Download KuroShield.apk** link above on your phone.
+2. Open the downloaded APK file.
 3. If prompted, allow **Install from unknown sources** for your browser/Files app.
 4. Open **KuroShield**!
 
