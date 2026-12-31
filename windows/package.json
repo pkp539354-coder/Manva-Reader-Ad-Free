@@ -1,7 +1,7 @@
 {
   "name": "kuroshield-windows",
   "productName": "P K Reader",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "P K Reader for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features and encrypted Android↔PC live tab sync.",
   "main": "src/main/main.js",
   "author": "P K Reader",

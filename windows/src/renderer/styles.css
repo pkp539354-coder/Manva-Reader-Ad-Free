@@ -13,7 +13,8 @@
   --muted: #9b9bae;
 }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
 html, body { height: 100%; background: var(--bg); color: var(--text); font: 13.5px/1.4 'Segoe UI', system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none; }
 
 .hidden { display: none !important; }

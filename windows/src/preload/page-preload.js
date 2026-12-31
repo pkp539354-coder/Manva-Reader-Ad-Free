@@ -140,8 +140,36 @@ if (window === window.top) {
     } catch {}
   }
 
+  function ensureHiddenScrollbarsCss() {
+    if (!document.documentElement) return;
+    try {
+      let sb = document.getElementById('__kuro_hide_scrollbars');
+      if (!sb) {
+        sb = document.createElement('style');
+        sb.id = '__kuro_hide_scrollbars';
+        sb.textContent = `
+          html, body, * {
+            scrollbar-width: none !important;
+            -ms-overflow-style: none !important;
+          }
+          html::-webkit-scrollbar,
+          body::-webkit-scrollbar,
+          *::-webkit-scrollbar,
+          ::-webkit-scrollbar {
+            display: none !important;
+            width: 0px !important;
+            height: 0px !important;
+            background: transparent !important;
+          }
+        `;
+        (document.head || document.documentElement).appendChild(sb);
+      }
+    } catch {}
+  }
+
   function applyCosmeticAndWebtoonCss() {
     if (!document.documentElement) return;
+    ensureHiddenScrollbarsCss();
     // 1) Cosmetic ad hiding (uBlock/EasyList + manga ad rules + custom zapped selectors)
     let cs = document.getElementById('__kuro_cosmetic');
     if (settings.cosmeticFiltering) {
@@ -633,7 +661,14 @@ if (window === window.top) {
       return;
     }
     if (e.ctrlKey) {
-      // Let Electron handle Ctrl+Wheel zoom cleanly
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY === 0) return;
+      // Notched mouse wheels typically emit |deltaY| >= 20; trackpad pinch emits small values
+      const rawStep = Math.abs(e.deltaY) >= 20
+        ? (e.deltaY < 0 ? 0.1 : -0.1)
+        : Math.max(-0.12, Math.min(0.12, -e.deltaY * 0.01));
+      ipcRenderer.send('page:zoomStep', rawStep);
       return;
     }
   }, { passive: false, capture: true });
@@ -646,6 +681,11 @@ if (window === window.top) {
       if (loupeActive) { hideLoupe(); return; }
       ipcRenderer.send('shortcut', 'escape');
       return;
+    }
+    if (e.ctrlKey && !e.altKey) {
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); ipcRenderer.send('page:zoomStep', 0.1); return; }
+      if (e.key === '-' || e.key === '_') { e.preventDefault(); ipcRenderer.send('page:zoomStep', -0.1); return; }
+      if (e.key === '0') { e.preventDefault(); ipcRenderer.send('page:zoomReset'); return; }
     }
     if (e.key === 'F11') { e.preventDefault(); ipcRenderer.send('shortcut', 'fullscreen'); return; }
     if (e.key === 'F1') { e.preventDefault(); ipcRenderer.send('shortcut', 'help'); return; }

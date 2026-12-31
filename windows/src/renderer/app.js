@@ -552,6 +552,7 @@ function openShortcutsPanel() {
       ['Alt + R', 'Reader Mode'],
       ['N / P', 'Next / Prev Chapter'],
       ['J / K', 'Scroll Down / Up'],
+      ['Ctrl + Wheel / +/- / 0', 'Zoom Page / Reset'],
       ['Ctrl + T / W / L / F', 'Tab / Close / URL / Find']
     ];
     const grid = document.createElement('div');
@@ -567,6 +568,25 @@ function openShortcutsPanel() {
 }
 
 // ---- Native YACReader-Style Reader Overlay (Web Chapters + Local CBZ/ZIP/Folder) ----
+let readerZoom = 1.0;
+
+function applyReaderZoom() {
+  const stage = $('readerStage');
+  const imgs = stage.querySelectorAll('img');
+  if (stage.classList.contains('webtoon')) {
+    const w = Math.round(920 * readerZoom);
+    imgs.forEach(img => {
+      img.style.width = `${w}px`;
+      img.style.maxWidth = readerZoom > 1 ? 'none' : '100%';
+    });
+  } else {
+    imgs.forEach(img => {
+      img.style.transform = readerZoom === 1 ? '' : `scale(${readerZoom})`;
+      img.style.transformOrigin = 'center center';
+    });
+  }
+}
+
 function applyReaderFilterCss() {
   const s = state?.settings;
   if (!s) return;
@@ -582,6 +602,7 @@ function applyReaderFilterCss() {
 function openReader(chapter) {
   readerChapter = chapter;
   readerPageIdx = 0;
+  readerZoom = 1.0;
   $('rdMangaTitle').textContent = chapter.mangaTitle || 'Manga Reader';
   $('rdChapterTitle').textContent = chapter.chapterTitle || '';
   $('rdMode').value = state?.settings?.readerMode || 'webtoon';
@@ -619,6 +640,7 @@ function renderReaderStage() {
     img.src = urls[readerPageIdx] || '';
     stage.appendChild(img);
   }
+  applyReaderZoom();
   $('rdSlider').value = readerPageIdx;
   $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${urls.length}`;
 }
@@ -686,6 +708,14 @@ $('readerStage').addEventListener('wheel', (e) => {
     state.settings.loupeZoom = next;
     window.kuroUI.updateSettings({ loupeZoom: next });
     updateReaderLoupe(rdLastX, rdLastY);
+    return;
+  }
+  if (e.ctrlKey && e.deltaY !== 0) {
+    e.preventDefault();
+    const step = Math.abs(e.deltaY) >= 20 ? (e.deltaY < 0 ? 0.1 : -0.1) : Math.max(-0.12, Math.min(0.12, -e.deltaY * 0.01));
+    readerZoom = Math.max(0.4, Math.min(3.0, Math.round((readerZoom + step) * 100) / 100));
+    applyReaderZoom();
+    showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`);
   }
 }, { passive: false });
 
@@ -742,9 +772,16 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); window.kuroUI.createTab(HOME_URL, false); }
   if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); $('urlInput').focus(); $('urlInput').select(); }
   if (!$('readerOverlay').classList.contains('hidden')) {
+    if (e.ctrlKey && (e.key === '+' || e.key === '=')) { e.preventDefault(); readerZoom = Math.min(3.0, Math.round((readerZoom + 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
+    if (e.ctrlKey && (e.key === '-' || e.key === '_')) { e.preventDefault(); readerZoom = Math.max(0.4, Math.round((readerZoom - 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
+    if (e.ctrlKey && e.key === '0') { e.preventDefault(); readerZoom = 1.0; applyReaderZoom(); showToast('Reader Zoom: 100%'); return; }
     if (e.key === 'ArrowRight' || e.key === 'd') rdStep($('rdMode').value === 'rtl' ? -1 : 1);
     if (e.key === 'ArrowLeft' || e.key === 'a') rdStep($('rdMode').value === 'rtl' ? 1 : -1);
     if (e.key === 'Escape') $('rdClose').click();
+  } else if (e.ctrlKey && !e.altKey) {
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); window.kuroUI.pageZoom(0.1); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); window.kuroUI.pageZoom(-0.1); }
+    else if (e.key === '0') { e.preventDefault(); window.kuroUI.pageZoomReset(); }
   }
 });
 

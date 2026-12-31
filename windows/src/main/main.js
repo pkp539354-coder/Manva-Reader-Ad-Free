@@ -386,6 +386,30 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
     } catch {}
   });
 
+  const HIDE_SCROLLBARS_CSS = `
+    html, body, * {
+      scrollbar-width: none !important;
+      -ms-overflow-style: none !important;
+    }
+    html::-webkit-scrollbar,
+    body::-webkit-scrollbar,
+    *::-webkit-scrollbar,
+    ::-webkit-scrollbar {
+      display: none !important;
+      width: 0px !important;
+      height: 0px !important;
+      background: transparent !important;
+    }
+  `;
+  const applyHiddenScrollbars = () => {
+    try {
+      if (!wc.isDestroyed()) {
+        wc.insertCSS(HIDE_SCROLLBARS_CSS, { cssOrigin: 'user' }).catch(() => {});
+      }
+    } catch {}
+  };
+  wc.on('dom-ready', applyHiddenScrollbars);
+
   wc.on('did-start-loading', () => {
     const m = tabMeta.get(id) || {};
     m.loading = true;
@@ -400,6 +424,7 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
     m.canBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
     m.canForward = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward();
     tabMeta.set(id, m);
+    applyHiddenScrollbars();
     pushConfigToView(view, tab.url, true);
     scheduleEmitState(false);
   });
@@ -433,6 +458,7 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
       store.saveTabs();
       syncEngine?.schedulePush();
     }
+    applyHiddenScrollbars();
     pushConfigToView(view, navUrl, false);
     scheduleEmitState(false);
   };
@@ -616,6 +642,25 @@ function setupIpc() {
     if (wc) wc.setZoomFactor(1.0);
     sendUI('toast', 'Zoom: 100%');
     return 1;
+  });
+  ipcMain.on('page:zoomStep', (e, delta) => {
+    try {
+      const wc = e.sender;
+      if (!wc || wc.isDestroyed()) return;
+      const step = Number(delta);
+      if (!Number.isFinite(step) || step === 0) return;
+      const next = Math.max(0.4, Math.min(3.0, Math.round((wc.getZoomFactor() + step) * 100) / 100));
+      wc.setZoomFactor(next);
+      sendUI('toast', `Zoom: ${Math.round(next * 100)}%`);
+    } catch {}
+  });
+  ipcMain.on('page:zoomReset', (e) => {
+    try {
+      const wc = e.sender;
+      if (!wc || wc.isDestroyed()) return;
+      wc.setZoomFactor(1.0);
+      sendUI('toast', 'Zoom: 100%');
+    } catch {}
   });
   ipcMain.handle('page:jumpChapter', (_e, dir) => { safeWC(getActiveView())?.send('page:jumpChapter', dir); });
   ipcMain.handle('window:toggleFullscreen', (_e, force) => setFullscreenState(force));
