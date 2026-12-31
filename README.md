@@ -2,19 +2,21 @@
 
 An Android & Windows **tabbed browser** with **Brave/uBlock ad, tracker, and popup blocking**, a **Kuro Reader-style Local Comic Reader**, **YACReader PC features**, and **optional encrypted Phone ↔ PC Sync** (off by default — 100% local unless you enable it).
 
-## Download — Unified Release **v1.8.2** (Android + Windows PC)
+## Download — Unified Release **v1.8.3** (Android + Windows PC)
 
-All downloads live together on the **[v1.8.2 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.2)**:
+All downloads live together on the **[v1.8.3 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.3)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[KuroShield-v1.8.2.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-v1.8.2.apk)** | Restored **KuroShield** app name + all v1.8.0 features |
-| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-Windows-Portable.exe)** | Restored **KuroShield** name + hidden scrollbars + Ctrl+Wheel zoom |
-| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.2-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-Windows-1.8.2-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.8.3.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.3/KuroShield-v1.8.3.apk)** | Undo Last Zap + Manage/Reset Zapped Elements |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.3/KuroShield-Windows-Portable.exe)** | Undo Last Zap + Manage/Reset Zapped Elements |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.3-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.3/KuroShield-Windows-1.8.3-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.8.2
-- **Restored App Name (`KuroShield`):** Reverted the display name, titles, and release filenames back from `P K Reader` to **`KuroShield`** across both Android and Windows.
-- Keeps everything from `v1.8.1` & `v1.8.0`: **hidden scrollbars on every website (PC)**, **`Ctrl + Mouse Wheel` zoom (`40%`–`300%`, PC)**, **auto-create Secret Gist UX (PC)**, **10-minute default configurable sync** (`1`/`5`/`10`/`15`/`30`/`60` mins), **AES-256-GCM encryption**, **Kuro Reader-style Local Comic Reader** (Android), **official WEBTOON App handoff** (Android), simple YACReader-style icon, and **81,122 built-in uBlock/EasyList rules**.
+### What's New in v1.8.3
+- **Undo Zapped Elements (Android + Windows):** Accidentally hid the wrong element with the Element Zapper? Now you can restore it instantly without even reloading:
+  - **Windows PC:** Open **Shields (`🛡`)** → **Zapped Elements** → **`↩ Undo Last`**, click **`Undo`** next to any individual rule, or **`Reset All`**.
+  - **Android:** Tap **`Undo`** right on the Zapper bar or the **`UNDO`** button on the popup bar immediately after zapping — or open **Shields (`🛡`)** → **Zapped Elements** → **`Undo Last`**, **`Manage`**, or **`Reset All`**.
+- Keeps everything from `v1.8.2`–`v1.8.0`: **KuroShield** app name, **hidden scrollbars on every website (PC)**, **`Ctrl + Mouse Wheel` zoom (`40%`–`300%`, PC)**, **auto-create Secret Gist UX (PC)**, **10-minute default configurable sync** (`1`/`5`/`10`/`15`/`30`/`60` mins), **AES-256-GCM encryption**, **Kuro Reader-style Local Comic Reader** (Android), **official WEBTOON App handoff** (Android), simple YACReader-style icon, and **81,122 built-in uBlock/EasyList rules**.
 
 ### How to Set Up Sync (Once, ~1 Minute)
 1. On GitHub, open **Settings → Developer settings → Personal access tokens** and create a token with **Gists: Read and write** (fine-grained) or tick **`gist`** (classic). Never paste tokens into chat or public repos!
@@ -23,7 +25,7 @@ All downloads live together on the **[v1.8.2 Release Page](https://github.com/pk
 4. Done! Both devices sync automatically every **10 minutes** while open (or immediately with **Push Now** / **Pull Now**).
 
 ### How to install on Android
-1. Tap **KuroShield-v1.8.2.apk** above on your phone.
+1. Tap **KuroShield-v1.8.3.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
 3. Open **KuroShield**!
 

@@ -589,6 +589,11 @@ if (window === window.top) {
       e.preventDefault();
       e.stopPropagation();
       const sel = cssPath(zapHoverEl);
+      if (zapHoverEl.dataset.kuroZapped !== '1') {
+        zapHoverEl.dataset.kuroPrevDisplay = zapHoverEl.style.getPropertyValue('display') || '';
+        zapHoverEl.dataset.kuroPrevDisplayPri = zapHoverEl.style.getPropertyPriority('display') || '';
+        zapHoverEl.dataset.kuroZapped = '1';
+      }
       zapHoverEl.style.setProperty('display', 'none', 'important');
       disableZapper();
       ipcRenderer.send('shields:zapped', { url: location.href, selector: sel });
@@ -766,6 +771,33 @@ if (window === window.top) {
     if (autoScrolling) stopAutoScroll(); else startAutoScroll();
   });
   ipcRenderer.on('page:enableZapper', () => enableZapper());
+  function restoreZappedEl(el) {
+    try {
+      if (el.dataset && el.dataset.kuroZapped === '1') {
+        const prev = el.dataset.kuroPrevDisplay || '';
+        const pri = el.dataset.kuroPrevDisplayPri || '';
+        if (prev) el.style.setProperty('display', prev, pri);
+        else el.style.removeProperty('display');
+        delete el.dataset.kuroZapped;
+        delete el.dataset.kuroPrevDisplay;
+        delete el.dataset.kuroPrevDisplayPri;
+      }
+    } catch {}
+  }
+  ipcRenderer.on('page:unhideSelector', (_e, selector) => {
+    try {
+      if (selector) {
+        document.querySelectorAll(selector).forEach(restoreZappedEl);
+      }
+    } catch {}
+    applyCosmeticAndWebtoonCss();
+  });
+  ipcRenderer.on('page:unhideAllZapped', () => {
+    try {
+      document.querySelectorAll('[data-kuro-zapped="1"]').forEach(restoreZappedEl);
+    } catch {}
+    applyCosmeticAndWebtoonCss();
+  });
   ipcRenderer.on('page:deepClean', () => {
     const n = collapseAdGaps(true);
     ipcRenderer.send('page:toast', n > 0 ? `Collapsed ${n} blank ad gaps!` : 'Page already clean!');

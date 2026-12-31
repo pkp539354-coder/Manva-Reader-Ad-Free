@@ -183,6 +183,43 @@ class LocalStore {
     }
   }
 
+  undoZappedSelector(url) {
+    const domain = this.domainOf(url);
+    if (!domain) return { selector: null, remaining: [] };
+    const cur = this.getShieldsFor(url);
+    if (!cur.customHideSelectors.length) return { selector: null, remaining: [] };
+    const selector = cur.customHideSelectors.pop();
+    this.siteShields[domain] = cur;
+    this.saveSiteShields();
+    return { selector, remaining: [...cur.customHideSelectors] };
+  }
+
+  removeZappedSelector(url, selector) {
+    const domain = this.domainOf(url);
+    if (!domain || !selector) return [];
+    const cur = this.getShieldsFor(url);
+    const next = cur.customHideSelectors.filter(s => s !== selector);
+    if (next.length !== cur.customHideSelectors.length) {
+      cur.customHideSelectors = next;
+      this.siteShields[domain] = cur;
+      this.saveSiteShields();
+    }
+    return [...cur.customHideSelectors];
+  }
+
+  clearZappedSelectors(url) {
+    const domain = this.domainOf(url);
+    if (!domain) return 0;
+    const cur = this.getShieldsFor(url);
+    const count = cur.customHideSelectors.length;
+    if (count > 0) {
+      cur.customHideSelectors = [];
+      this.siteShields[domain] = cur;
+      this.saveSiteShields();
+    }
+    return count;
+  }
+
   setScrollPosition(url, y) {
     if (!url || url.startsWith('kuro:') || url.startsWith('about:')) return;
     if (y <= 60) delete this.scrollPositions[url];

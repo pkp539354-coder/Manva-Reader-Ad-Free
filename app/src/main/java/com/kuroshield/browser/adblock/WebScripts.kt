@@ -529,6 +529,11 @@ object WebScripts {
             const target = e.target;
             if (!target || target === document.body || target === document.documentElement) return;
             const sel = cssPath(target);
+            if (target.dataset.kuroZapped !== '1') {
+              target.dataset.kuroPrevDisplay = target.style.getPropertyValue('display') || '';
+              target.dataset.kuroPrevDisplayPri = target.style.getPropertyPriority('display') || '';
+              target.dataset.kuroZapped = '1';
+            }
             target.style.setProperty('display', 'none', 'important');
             if (window.KuroBridge && window.KuroBridge.onElementZapped) {
               window.KuroBridge.onElementZapped(sel);
@@ -546,6 +551,44 @@ object WebScripts {
             document.removeEventListener('click', window.__kuroZapperHandler, true);
             window.__kuroZapperHandler = null;
           }
+        })();
+    """
+
+    fun unhideSelectorJs(selector: String): String {
+        val selJson = org.json.JSONObject.quote(selector)
+        return """
+            (function(){
+              try {
+                const els = document.querySelectorAll($selJson);
+                els.forEach(function(el) {
+                  if (el.dataset && el.dataset.kuroZapped === '1') {
+                    const prev = el.dataset.kuroPrevDisplay || '';
+                    const pri = el.dataset.kuroPrevDisplayPri || '';
+                    if (prev) el.style.setProperty('display', prev, pri);
+                    else el.style.removeProperty('display');
+                    delete el.dataset.kuroZapped;
+                    delete el.dataset.kuroPrevDisplay;
+                    delete el.dataset.kuroPrevDisplayPri;
+                  }
+                });
+              } catch(e) {}
+            })();
+        """.trimIndent()
+    }
+
+    const val UNHIDE_ALL_ZAPPED = """
+        (function(){
+          try {
+            document.querySelectorAll('[data-kuro-zapped="1"]').forEach(function(el) {
+              const prev = el.dataset.kuroPrevDisplay || '';
+              const pri = el.dataset.kuroPrevDisplayPri || '';
+              if (prev) el.style.setProperty('display', prev, pri);
+              else el.style.removeProperty('display');
+              delete el.dataset.kuroZapped;
+              delete el.dataset.kuroPrevDisplay;
+              delete el.dataset.kuroPrevDisplayPri;
+            });
+          } catch(e) {}
         })();
     """
 

@@ -185,11 +185,50 @@ async function openShieldsPanel() {
         <button id="shClean" class="secondary-btn">🧹 Fix Blank Gaps</button>
         <button id="shUpdate" class="primary-btn">↻ Update Filter Lists</button>
       </div>
+      <div id="shZappedWrap" style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);${(site.customHideSelectors || []).length ? '' : 'display:none'}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+          <strong id="shZappedTitle" style="font-size:12px">Zapped Elements (${(site.customHideSelectors || []).length})</strong>
+          <div style="display:flex;gap:6px">
+            <button id="shUndoZap" class="secondary-btn" style="padding:4px 10px;font-size:11.5px">↩ Undo Last</button>
+            <button id="shClearZaps" class="secondary-btn" style="padding:4px 10px;font-size:11.5px;color:#ff8f8f">Reset All</button>
+          </div>
+        </div>
+        <div id="shZappedList" style="display:flex;flex-direction:column;gap:5px;max-height:140px;overflow-y:auto"></div>
+      </div>
       <div style="font-size:11.5px;color:var(--muted)">Active rules: ${fmtNum(state.ruleCount)} • Local data: ${state.dataDir}</div>
     `;
     const save = (patch) => site.domain
       ? window.kuroUI.updateSiteShields(site.domain, patch)
       : window.kuroUI.updateSettings(patch);
+    const renderZapped = (list) => {
+      const wrap = body.querySelector('#shZappedWrap');
+      const title = body.querySelector('#shZappedTitle');
+      const box = body.querySelector('#shZappedList');
+      const items = Array.isArray(list) ? list : [];
+      wrap.style.display = items.length ? '' : 'none';
+      title.textContent = `Zapped Elements (${items.length})`;
+      box.innerHTML = '';
+      items.slice().reverse().forEach((sel) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:6px;background:rgba(0,0,0,0.22);font-size:11.5px';
+        const txt = document.createElement('code');
+        txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);flex:1';
+        txt.textContent = sel;
+        txt.title = sel;
+        const rm = document.createElement('button');
+        rm.className = 'secondary-btn';
+        rm.style.cssText = 'padding:2px 8px;font-size:11px;flex-shrink:0';
+        rm.textContent = 'Undo';
+        rm.onclick = async () => {
+          const r = await window.kuroUI.removeZap(url, sel);
+          renderZapped(r?.remaining || []);
+        };
+        row.appendChild(txt);
+        row.appendChild(rm);
+        box.appendChild(row);
+      });
+    };
+    renderZapped(site.customHideSelectors || []);
     body.querySelector('#shOn').onchange = (e) => {
       if (site.domain) save({ shieldsEnabled: e.target.checked });
       else window.kuroUI.updateSettings({ globalShieldsEnabled: e.target.checked });
@@ -199,6 +238,14 @@ async function openShieldsPanel() {
     body.querySelector('#shCos').onchange = (e) => save({ cosmeticFiltering: e.target.checked });
     body.querySelector('#shHttps').onchange = (e) => save({ upgradeHttps: e.target.checked });
     body.querySelector('#shZap').onclick = () => { closeModal(); window.kuroUI.toggleZapper(); };
+    body.querySelector('#shUndoZap').onclick = async () => {
+      const r = await window.kuroUI.undoZap(url);
+      renderZapped(r?.remaining || []);
+    };
+    body.querySelector('#shClearZaps').onclick = async () => {
+      await window.kuroUI.clearZaps(url);
+      renderZapped([]);
+    };
     body.querySelector('#shClean').onclick = () => { closeModal(); window.kuroUI.deepCleanGaps(); };
     body.querySelector('#shUpdate').onclick = async (e) => {
       e.target.disabled = true; e.target.textContent = 'Updating...';

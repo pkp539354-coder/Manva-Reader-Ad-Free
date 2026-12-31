@@ -599,6 +599,35 @@ function setupIpc() {
     return res;
   });
   ipcMain.handle('shields:zapper', () => { safeWC(getActiveView())?.send('page:enableZapper'); });
+  ipcMain.handle('shields:undoZap', (_e, url) => {
+    const targetUrl = url || getActiveTab()?.url || '';
+    const res = store.undoZappedSelector(targetUrl);
+    if (res.selector) {
+      pushConfigToAllViews();
+      safeWC(getActiveView())?.send('page:unhideSelector', res.selector);
+      sendUI('toast', `Restored element: ${res.selector.slice(0, 48)}`);
+      scheduleEmitState(true);
+    }
+    return res;
+  });
+  ipcMain.handle('shields:removeZap', (_e, { url, selector }) => {
+    const targetUrl = url || getActiveTab()?.url || '';
+    const remaining = store.removeZappedSelector(targetUrl, selector);
+    pushConfigToAllViews();
+    safeWC(getActiveView())?.send('page:unhideSelector', selector);
+    sendUI('toast', 'Restored zapped element');
+    scheduleEmitState(true);
+    return { remaining };
+  });
+  ipcMain.handle('shields:clearZaps', (_e, url) => {
+    const targetUrl = url || getActiveTab()?.url || '';
+    const count = store.clearZappedSelectors(targetUrl);
+    pushConfigToAllViews();
+    safeWC(getActiveView())?.send('page:unhideAllZapped');
+    sendUI('toast', count > 0 ? `Restored ${count} zapped element(s)` : 'No zapped elements to restore');
+    scheduleEmitState(true);
+    return { count };
+  });
   ipcMain.handle('shields:updateLists', async () => {
     try {
       const count = await adBlock.updateFilterLists();
@@ -819,7 +848,8 @@ function setupIpc() {
   ipcMain.on('page:toast', (_e, msg) => sendUI('toast', msg));
   ipcMain.on('shields:zapped', (_e, { url, selector }) => {
     store.addZappedSelector(url, selector);
-    sendUI('toast', 'Element hidden permanently for this site!');
+    pushConfigToAllViews();
+    sendUI('toast', 'Element hidden! Undo anytime in Shields (🛡).');
   });
   ipcMain.on('settings:silentPatch', (_e, patch) => {
     store.settings = { ...store.settings, ...patch };

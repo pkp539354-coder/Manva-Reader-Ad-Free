@@ -48,6 +48,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.snackbar.Snackbar
 import com.kuroshield.browser.KuroApplication
 import com.kuroshield.browser.R
 import com.kuroshield.browser.adblock.WebScripts
@@ -740,6 +741,15 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         }
 
         // Element zapper
+        binding.btnZapperUndo.setOnClickListener {
+            val tab = tabManager.currentTab ?: return@setOnClickListener
+            val undone = tabManager.undoLastZap(tab)
+            if (undone != null) {
+                Toast.makeText(this, "Restored: ${undone.take(48)}", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Nothing to undo on this site", Toast.LENGTH_SHORT).show()
+            }
+        }
         binding.btnZapperDone.setOnClickListener { setZapperMode(false) }
 
         // Browser Auto-scroll pill
@@ -1082,7 +1092,14 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
     }
 
     override fun onElementZapped(tab: BrowserTab, selector: String) {
-        Toast.makeText(this, "Element hidden for ${store.domainOf(tab.url)}", Toast.LENGTH_SHORT).show()
+        Snackbar.make(binding.root, "Element hidden for ${store.domainOf(tab.url)}", Snackbar.LENGTH_LONG)
+            .setAction("UNDO") {
+                val undone = tabManager.removeZappedSelector(tab, selector)
+                if (undone) {
+                    Toast.makeText(this, "Element restored", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
     }
 
     override fun onFindResult(activeIndex: Int, total: Int) {
@@ -1247,6 +1264,51 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     Toast.makeText(this@MainActivity, err.message ?: "Update failed", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+
+        val zappedSection = v.findViewById<LinearLayout>(R.id.zappedSection)
+        val tvZappedTitle = v.findViewById<TextView>(R.id.tvZappedTitle)
+        val btnUndoZap = v.findViewById<MaterialButton>(R.id.btnUndoZap)
+        val btnManageZaps = v.findViewById<MaterialButton>(R.id.btnManageZaps)
+        val btnClearZaps = v.findViewById<MaterialButton>(R.id.btnClearZaps)
+
+        fun refreshZappedUi() {
+            val current = store.getShieldsFor(tab.url).customHideSelectors
+            zappedSection.visibility = if (!tab.isHome && current.isNotEmpty()) View.VISIBLE else View.GONE
+            tvZappedTitle.text = "Zapped elements on this site (${current.size})"
+        }
+        refreshZappedUi()
+
+        btnUndoZap.setOnClickListener {
+            val undone = tabManager.undoLastZap(tab)
+            refreshZappedUi()
+            if (undone != null) {
+                Toast.makeText(this, "Restored: ${undone.take(48)}", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Nothing to undo", Toast.LENGTH_SHORT).show()
+            }
+        }
+        btnManageZaps.setOnClickListener {
+            val list = store.getShieldsFor(tab.url).customHideSelectors.reversed()
+            if (list.isEmpty()) {
+                refreshZappedUi()
+                return@setOnClickListener
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Tap to Restore Element")
+                .setItems(list.toTypedArray()) { _, idx ->
+                    val sel = list[idx]
+                    tabManager.removeZappedSelector(tab, sel)
+                    refreshZappedUi()
+                    Toast.makeText(this, "Restored: ${sel.take(48)}", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+        btnClearZaps.setOnClickListener {
+            val count = tabManager.clearAllZaps(tab)
+            refreshZappedUi()
+            Toast.makeText(this, "Restored $count zapped element(s)", Toast.LENGTH_SHORT).show()
         }
 
         dialog.show()
@@ -2093,7 +2155,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     13 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.8.2")
+                        .setTitle("KuroShield v1.8.3")
                         .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (default every 10 mins, configurable; works on 4G/5G & hotspot)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
                         .setPositiveButton("OK", null)
                         .setNeutralButton("Sync Settings") { _, _ -> showSyncDialog() }

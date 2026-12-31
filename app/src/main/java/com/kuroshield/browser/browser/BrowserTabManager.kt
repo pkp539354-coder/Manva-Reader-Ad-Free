@@ -698,6 +698,63 @@ class BrowserTabManager(
         }
     }
 
+    fun undoLastZap(tab: BrowserTab): String? {
+        val site = store.getShieldsFor(tab.url)
+        if (site.customHideSelectors.isEmpty()) return null
+        val removed = site.customHideSelectors.removeAt(site.customHideSelectors.lastIndex)
+        store.saveSiteShield(site)
+        val wv = webViews[tab.id]
+        if (wv != null) {
+            wv.evaluateJavascript(WebScripts.unhideSelectorJs(removed), null)
+            if (store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering) {
+                wv.evaluateJavascript(
+                    WebScripts.cosmeticFilterJs(site.customHideSelectors, site.antiAdblockDefuse, adBlock.cosmeticRules),
+                    null
+                )
+            }
+        }
+        return removed
+    }
+
+    fun removeZappedSelector(tab: BrowserTab, selector: String): Boolean {
+        val site = store.getShieldsFor(tab.url)
+        val removed = site.customHideSelectors.remove(selector)
+        if (removed) {
+            store.saveSiteShield(site)
+            val wv = webViews[tab.id]
+            if (wv != null) {
+                wv.evaluateJavascript(WebScripts.unhideSelectorJs(selector), null)
+                if (store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering) {
+                    wv.evaluateJavascript(
+                        WebScripts.cosmeticFilterJs(site.customHideSelectors, site.antiAdblockDefuse, adBlock.cosmeticRules),
+                        null
+                    )
+                }
+            }
+        }
+        return removed
+    }
+
+    fun clearAllZaps(tab: BrowserTab): Int {
+        val site = store.getShieldsFor(tab.url)
+        val count = site.customHideSelectors.size
+        if (count > 0) {
+            site.customHideSelectors.clear()
+            store.saveSiteShield(site)
+            val wv = webViews[tab.id]
+            if (wv != null) {
+                wv.evaluateJavascript(WebScripts.UNHIDE_ALL_ZAPPED, null)
+                if (store.settings.globalShieldsEnabled && site.shieldsEnabled && site.cosmeticFiltering) {
+                    wv.evaluateJavascript(
+                        WebScripts.cosmeticFilterJs(site.customHideSelectors, site.antiAdblockDefuse, adBlock.cosmeticRules),
+                        null
+                    )
+                }
+            }
+        }
+        return count
+    }
+
     companion object {
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"

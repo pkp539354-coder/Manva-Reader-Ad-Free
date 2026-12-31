@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('kuroUI', {
   getSiteShields: (url) => ipcRenderer.invoke('shields:get', url),
   updateSiteShields: (domain, patch) => ipcRenderer.invoke('shields:update', { domain, patch }),
   toggleZapper: () => ipcRenderer.invoke('shields:zapper'),
+  undoZap: (url) => ipcRenderer.invoke('shields:undoZap', url),
+  removeZap: (url, selector) => ipcRenderer.invoke('shields:removeZap', { url, selector }),
+  clearZaps: (url) => ipcRenderer.invoke('shields:clearZaps', url),
   updateFilterLists: () => ipcRenderer.invoke('shields:updateLists'),
   deepCleanGaps: () => ipcRenderer.invoke('page:deepClean'),
 
