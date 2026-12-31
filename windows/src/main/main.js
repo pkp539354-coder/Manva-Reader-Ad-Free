@@ -536,7 +536,7 @@ function setFullscreenState(force) {
   layoutActiveView();
   sendUI('fullscreen:changed', isFullscreen);
   if (isFullscreen) {
-    sendUI('toast', 'Fullscreen • Move mouse to top or bottom-right corner (or press F / Esc) for controls');
+    sendUI('toast', 'Fullscreen locked • Press F11 or Esc to exit');
   }
   scheduleEmitState(true);
 }
@@ -640,7 +640,13 @@ function setupIpc() {
   ipcMain.handle('page:deepClean', () => { safeWC(getActiveView())?.send('page:deepClean'); });
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    store.settings = { ...store.settings, ...patch };
+    if (patch && patch.shortcuts) {
+      const mergedShortcuts = { ...(store.settings.shortcuts || {}), ...patch.shortcuts };
+      const { shortcuts, ...rest } = patch;
+      store.settings = { ...store.settings, ...rest, shortcuts: mergedShortcuts };
+    } else {
+      store.settings = { ...store.settings, ...patch };
+    }
     store.saveSettings();
     pushConfigToAllViews();
     scheduleEmitState(true);
@@ -855,12 +861,6 @@ function setupIpc() {
     store.settings = { ...store.settings, ...patch };
     store.saveSettings();
     scheduleEmitState(false);
-  });
-  ipcMain.on('corner:hotzone', () => {
-    if (isFullscreen && Date.now() - lastCornerRevealAt > 900) {
-      lastCornerRevealAt = Date.now();
-      setFullscreenState(false);
-    }
   });
   ipcMain.on('shortcut', (_e, name) => {
     if (name === 'fullscreen') setFullscreenState();

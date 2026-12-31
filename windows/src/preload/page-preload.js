@@ -3,11 +3,36 @@ const { ipcRenderer } = require('electron');
 // Avoid double-init inside iframes
 if (window === window.top) {
   let settings = {
-    loupeEnabled: true,
-    loupeMode: 'hold',
+    loupeEnabled: false,
+    loupeMode: 'toggle',
     loupeShape: 'circle',
     loupeSize: 280,
     loupeZoom: 2.5,
+    shortcuts: {
+      loupeToggle: 'M',
+      loupeShape: 'Shift+M',
+      loupeSmaller: '[',
+      loupeLarger: ']',
+      adjustments: 'I',
+      autoScroll: 'S',
+      toggleInvert: 'D',
+      fullscreen: 'F',
+      fullscreenAlt: 'F11',
+      reader: 'Alt+R',
+      nextChapter: 'N',
+      prevChapter: 'P',
+      scrollDown: 'J',
+      scrollUp: 'K',
+      zoomIn: 'Ctrl+=',
+      zoomOut: 'Ctrl+-',
+      zoomReset: 'Ctrl+0',
+      newTab: 'Ctrl+T',
+      closeTab: 'Ctrl+W',
+      focusUrl: 'Ctrl+L',
+      find: 'Ctrl+F',
+      openLocal: 'Ctrl+O',
+      help: 'F1'
+    },
     imgBrightness: 100,
     imgContrast: 100,
     imgSaturation: 100,
@@ -430,7 +455,6 @@ if (window === window.top) {
   }
 
   function showLoupe(x = lastPointerX, y = lastPointerY) {
-    if (!settings.loupeEnabled) return;
     loupeActive = true;
     ensureLoupeEl();
     document.documentElement.style.cursor = 'none';
@@ -581,7 +605,36 @@ if (window === window.top) {
     return { sourceUrl: location.href, mangaTitle, chapterTitle, coverUrl, imageUrls: urls, prevChapterUrl: prevUrl, nextChapterUrl: nextUrl };
   }
 
-  // ---- Input Listeners: YACReader Middle Mouse Loupe + Keyboard Shortcuts + Corner Reveal ----
+  // ---- Input Listeners: Customizable Keyboard Shortcuts (Middle Mouse kept normal, Fullscreen locked) ----
+  function eventToCombo(e) {
+    const keyRaw = e.key || '';
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(keyRaw)) return '';
+    const parts = [];
+    if (e.ctrlKey) parts.push('Ctrl');
+    if (e.altKey) parts.push('Alt');
+    if (e.shiftKey) parts.push('Shift');
+    if (e.metaKey) parts.push('Meta');
+    let k = keyRaw;
+    if (k === ' ') k = 'Space';
+    else if (k === '+') k = '=';
+    else if (k === '_') k = '-';
+    else if (k.length === 1) k = k.toUpperCase();
+    // Avoid double Shift+ for punctuation that inherently requires Shift (like '?' or '}')
+    if (k.length === 1 && !/[A-Z0-9]/.test(k) && parts.length === 1 && parts[0] === 'Shift') {
+      parts.length = 0;
+    }
+    parts.push(k);
+    return parts.join('+');
+  }
+
+  function matchesCombo(e, combo) {
+    if (!combo || typeof combo !== 'string') return false;
+    const ev = eventToCombo(e);
+    if (!ev) return false;
+    const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, '').replace('ctrl++', 'ctrl+=').replace('ctrl+_', 'ctrl+-');
+    return norm(ev) === norm(combo);
+  }
+
   window.addEventListener('mousedown', (e) => {
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
@@ -598,33 +651,6 @@ if (window === window.top) {
       disableZapper();
       ipcRenderer.send('shields:zapped', { url: location.href, selector: sel });
       return;
-    }
-    if (e.button === 1 && settings.loupeEnabled) {
-      e.preventDefault();
-      e.stopPropagation();
-      middleDownAt = Date.now();
-      if (settings.loupeMode === 'toggle') {
-        if (loupeActive) hideLoupe(); else showLoupe(e.clientX, e.clientY);
-      } else {
-        showLoupe(e.clientX, e.clientY);
-      }
-    }
-  }, true);
-
-  window.addEventListener('mouseup', (e) => {
-    if (e.button === 1 && settings.loupeEnabled) {
-      e.preventDefault();
-      if (settings.loupeMode === 'hold') {
-        // Quick tap < 180ms doesn't matter; hold mode always hides on release like real YACReader
-        hideLoupe();
-      }
-    }
-  }, true);
-
-  window.addEventListener('auxclick', (e) => {
-    if (e.button === 1 && settings.loupeEnabled) {
-      e.preventDefault();
-      e.stopPropagation();
     }
   }, true);
 
@@ -645,15 +671,10 @@ if (window === window.top) {
         zapOverlay.style.display = 'block';
       }
     }
-
-    // Invisible corner reveal for Zero-UI fullscreen (top edge OR bottom-right corner!)
-    if (e.clientY <= 10 || (e.clientX >= window.innerWidth - 48 && e.clientY >= window.innerHeight - 48)) {
-      ipcRenderer.send('corner:hotzone', { x: e.clientX, y: e.clientY });
-    }
   }, { passive: true });
 
   window.addEventListener('wheel', (e) => {
-    // Scroll wheel while Loupe is active zooms magnification live (classic YACReader!)
+    // Scroll wheel while Loupe is active zooms magnification live
     if (loupeActive) {
       e.preventDefault();
       e.stopPropagation();
@@ -681,64 +702,79 @@ if (window === window.top) {
   window.addEventListener('keydown', (e) => {
     const tag = (e.target && e.target.tagName) || '';
     const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
+    const sc = settings.shortcuts || {};
+    const hasMod = e.ctrlKey || e.altKey || e.metaKey;
+
     if (e.key === 'Escape') {
       if (zapperActive) { disableZapper(); return; }
       if (loupeActive) { hideLoupe(); return; }
       ipcRenderer.send('shortcut', 'escape');
       return;
     }
-    if (e.ctrlKey && !e.altKey) {
-      if (e.key === '+' || e.key === '=') { e.preventDefault(); ipcRenderer.send('page:zoomStep', 0.1); return; }
-      if (e.key === '-' || e.key === '_') { e.preventDefault(); ipcRenderer.send('page:zoomStep', -0.1); return; }
-      if (e.key === '0') { e.preventDefault(); ipcRenderer.send('page:zoomReset'); return; }
-    }
-    if (e.key === 'F11') { e.preventDefault(); ipcRenderer.send('shortcut', 'fullscreen'); return; }
-    if (e.key === 'F1') { e.preventDefault(); ipcRenderer.send('shortcut', 'help'); return; }
-    if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); ipcRenderer.send('shortcut', 'find'); return; }
-    if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); ipcRenderer.send('shortcut', 'newTab'); return; }
-    if (e.ctrlKey && e.key.toLowerCase() === 'w') { e.preventDefault(); ipcRenderer.send('shortcut', 'closeTab'); return; }
-    if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); ipcRenderer.send('shortcut', 'focusUrl'); return; }
-    if (e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); ipcRenderer.send('shortcut', 'reader'); return; }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Always allow F11 to toggle/exit locked fullscreen
+    if (e.key === 'F11' || matchesCombo(e, sc.fullscreenAlt)) { e.preventDefault(); ipcRenderer.send('shortcut', 'fullscreen'); return; }
+    if (matchesCombo(e, sc.help)) { e.preventDefault(); ipcRenderer.send('shortcut', 'help'); return; }
+    if (matchesCombo(e, sc.zoomIn)) { e.preventDefault(); ipcRenderer.send('page:zoomStep', 0.1); return; }
+    if (matchesCombo(e, sc.zoomOut)) { e.preventDefault(); ipcRenderer.send('page:zoomStep', -0.1); return; }
+    if (matchesCombo(e, sc.zoomReset)) { e.preventDefault(); ipcRenderer.send('page:zoomReset'); return; }
+    if (matchesCombo(e, sc.find)) { e.preventDefault(); ipcRenderer.send('shortcut', 'find'); return; }
+    if (matchesCombo(e, sc.newTab)) { e.preventDefault(); ipcRenderer.send('shortcut', 'newTab'); return; }
+    if (matchesCombo(e, sc.closeTab)) { e.preventDefault(); ipcRenderer.send('shortcut', 'closeTab'); return; }
+    if (matchesCombo(e, sc.focusUrl)) { e.preventDefault(); ipcRenderer.send('shortcut', 'focusUrl'); return; }
+    if (matchesCombo(e, sc.reader)) { e.preventDefault(); ipcRenderer.send('shortcut', 'reader'); return; }
+    if (matchesCombo(e, sc.openLocal)) { e.preventDefault(); ipcRenderer.send('shortcut', 'openLocal'); return; }
 
-    const k = e.key.toLowerCase();
-    if (k === 'm' && e.shiftKey) {
+    if (typing && !hasMod) return;
+
+    if (matchesCombo(e, sc.loupeShape)) {
+      e.preventDefault();
       settings.loupeShape = settings.loupeShape === 'circle' ? 'rect' : 'circle';
       updateLoupeVisuals();
       ipcRenderer.send('settings:silentPatch', { loupeShape: settings.loupeShape });
       ipcRenderer.send('page:toast', `Loupe shape: ${settings.loupeShape === 'circle' ? 'Circle' : 'Rectangle'}`);
-    } else if (k === 'm') {
+    } else if (matchesCombo(e, sc.loupeToggle)) {
+      e.preventDefault();
       if (loupeActive) hideLoupe(); else showLoupe(lastPointerX || window.innerWidth / 2, lastPointerY || window.innerHeight / 2);
-    } else if (k === '[') {
+    } else if (matchesCombo(e, sc.loupeSmaller)) {
+      e.preventDefault();
       settings.loupeSize = Math.max(160, settings.loupeSize - 30);
       updateLoupeVisuals();
       ipcRenderer.send('settings:silentPatch', { loupeSize: settings.loupeSize });
       ipcRenderer.send('page:toast', `Loupe size: ${settings.loupeSize}px`);
-    } else if (k === ']') {
+    } else if (matchesCombo(e, sc.loupeLarger)) {
+      e.preventDefault();
       settings.loupeSize = Math.min(520, settings.loupeSize + 30);
       updateLoupeVisuals();
       ipcRenderer.send('settings:silentPatch', { loupeSize: settings.loupeSize });
       ipcRenderer.send('page:toast', `Loupe size: ${settings.loupeSize}px`);
-    } else if (k === 's') {
+    } else if (matchesCombo(e, sc.autoScroll)) {
+      e.preventDefault();
       if (autoScrolling) stopAutoScroll(); else startAutoScroll();
-    } else if (k === 'i') {
+    } else if (matchesCombo(e, sc.adjustments)) {
+      e.preventDefault();
       ipcRenderer.send('shortcut', 'adjustments');
-    } else if (k === 'f') {
+    } else if (matchesCombo(e, sc.fullscreen)) {
+      e.preventDefault();
       ipcRenderer.send('shortcut', 'fullscreen');
-    } else if (k === 'n') {
+    } else if (matchesCombo(e, sc.nextChapter)) {
+      e.preventDefault();
       const { nextUrl } = findPrevNext();
       if (nextUrl) location.href = nextUrl; else ipcRenderer.send('page:toast', 'No Next Chapter link found');
-    } else if (k === 'p') {
+    } else if (matchesCombo(e, sc.prevChapter)) {
+      e.preventDefault();
       const { prevUrl } = findPrevNext();
       if (prevUrl) location.href = prevUrl; else ipcRenderer.send('page:toast', 'No Previous Chapter link found');
-    } else if (k === 'j') {
+    } else if (matchesCombo(e, sc.scrollDown)) {
+      e.preventDefault();
       window.scrollBy({ top: Math.round(window.innerHeight * 0.72), behavior: 'smooth' });
-    } else if (k === 'k') {
+    } else if (matchesCombo(e, sc.scrollUp)) {
+      e.preventDefault();
       window.scrollBy({ top: -Math.round(window.innerHeight * 0.72), behavior: 'smooth' });
-    } else if (k === '?') {
-      ipcRenderer.send('shortcut', 'help');
-    } else if (k === 'd' && !e.shiftKey) {
+    } else if (matchesCombo(e, sc.toggleInvert)) {
+      e.preventDefault();
       ipcRenderer.send('shortcut', 'toggleInvert');
+    } else if (!hasMod && e.key === '?') {
+      ipcRenderer.send('shortcut', 'help');
     }
   }, true);
 

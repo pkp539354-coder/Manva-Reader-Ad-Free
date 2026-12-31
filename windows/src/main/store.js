@@ -18,6 +18,32 @@ const DEFAULT_BOOKMARKS = [
   { title: 'Brave Search', url: 'https://search.brave.com', badge: 'SEARCH', subtitle: 'Private search', color: '#FB542B' }
 ];
 
+const DEFAULT_SHORTCUTS = {
+  loupeToggle: 'M',
+  loupeShape: 'Shift+M',
+  loupeSmaller: '[',
+  loupeLarger: ']',
+  adjustments: 'I',
+  autoScroll: 'S',
+  toggleInvert: 'D',
+  fullscreen: 'F',
+  fullscreenAlt: 'F11',
+  reader: 'Alt+R',
+  nextChapter: 'N',
+  prevChapter: 'P',
+  scrollDown: 'J',
+  scrollUp: 'K',
+  zoomIn: 'Ctrl+=',
+  zoomOut: 'Ctrl+-',
+  zoomReset: 'Ctrl+0',
+  newTab: 'Ctrl+T',
+  closeTab: 'Ctrl+W',
+  focusUrl: 'Ctrl+L',
+  find: 'Ctrl+F',
+  openLocal: 'Ctrl+O',
+  help: 'F1'
+};
+
 const DEFAULT_SETTINGS = {
   searchEngine: 'brave', // brave | duckduckgo | google | bing
   globalShieldsEnabled: true,
@@ -32,11 +58,14 @@ const DEFAULT_SETTINGS = {
   autoScrollSpeed: 1.5, // 1.0x ≈ 120 px/s
   restoreTabsOnStart: true,
   // YACReader-style features (applied live over ANY website AND inside Reader Mode!)
-  loupeEnabled: true,
-  loupeMode: 'hold', // hold | toggle (Middle Mouse Button!)
+  // Middle mouse button is left normal (not hijacked for zoom)
+  loupeEnabled: false,
+  loupeMode: 'toggle', // hold | toggle (for toolbar / shortcut use)
   loupeShape: 'circle', // circle | rect
   loupeSize: 280, // px (160..520)
   loupeZoom: 2.5, // 1.5..5.0
+  // Editable keyboard shortcuts (saved locally, customizable anytime)
+  shortcuts: { ...DEFAULT_SHORTCUTS },
   // YACReader Image Adjustments
   imgBrightness: 100, // 50..180 %
   imgContrast: 100, // 50..180 %
@@ -61,7 +90,12 @@ class LocalStore {
   constructor(dataDir) {
     this.dir = path.join(dataDir, 'kuro_local_data');
     fs.mkdirSync(this.dir, { recursive: true });
-    this.settings = { ...DEFAULT_SETTINGS, ...this._read('settings.json', {}) };
+    const rawSettings = this._read('settings.json', {});
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...rawSettings,
+      shortcuts: { ...DEFAULT_SHORTCUTS, ...(rawSettings.shortcuts || {}) }
+    };
     this.bookmarks = this._read('bookmarks.json', DEFAULT_BOOKMARKS);
     this.history = this._read('history.json', []);
     this.library = this._read('library.json', []);

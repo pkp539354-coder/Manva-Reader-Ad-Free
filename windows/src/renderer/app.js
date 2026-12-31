@@ -148,6 +148,11 @@ async function openModal(title, builder) {
 }
 
 async function closeModal() {
+  if (typeof activeShortcutRecorder === 'function') {
+    window.removeEventListener('keydown', activeShortcutRecorder, true);
+    activeShortcutRecorder = null;
+  }
+  isRecordingShortcut = false;
   $('modalBackdrop').classList.add('hidden');
   if ($('readerOverlay').classList.contains('hidden')) {
     await window.kuroUI.setOverlayActive(false);
@@ -259,16 +264,10 @@ async function openShieldsPanel() {
 // ---- YACReader Image Adjustments & Magnifying Glass Panel ----
 function openAdjustmentsPanel() {
   const s = state.settings;
-  openModal('YACReader Loupe & Image Adjustments (I)', (body) => {
+  openModal('Magnifying Glass & Image Adjustments (I)', (body) => {
     body.innerHTML = `
-      <div style="font-size:12px;font-weight:700;color:var(--ember)">MAGNIFYING GLASS (MIDDLE MOUSE / M)</div>
-      <div class="field-row"><label>Enable Middle-Mouse Loupe</label><input id="lpOn" type="checkbox" ${s.loupeEnabled ? 'checked' : ''} /></div>
-      <div class="field-row"><label>Middle-Mouse Mode</label>
-        <select id="lpMode">
-          <option value="hold" ${s.loupeMode === 'hold' ? 'selected' : ''}>Hold to Zoom (YACReader)</option>
-          <option value="toggle" ${s.loupeMode === 'toggle' ? 'selected' : ''}>Click to Toggle</option>
-        </select>
-      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--ember)">MAGNIFYING GLASS (TOOLBAR 🔍 / CUSTOM SHORTCUT)</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Middle mouse button works normally (zoom shortcut removed). Open with the 🔍 button or customize the key under Shortcuts (F1).</div>
       <div class="field-row"><label>Loupe Shape</label>
         <select id="lpShape">
           <option value="circle" ${s.loupeShape === 'circle' ? 'selected' : ''}>Circle</option>
@@ -311,8 +310,6 @@ function openAdjustmentsPanel() {
         apply({ [key]: v });
       };
     };
-    body.querySelector('#lpOn').onchange = (e) => apply({ loupeEnabled: e.target.checked });
-    body.querySelector('#lpMode').onchange = (e) => apply({ loupeMode: e.target.value });
     body.querySelector('#lpShape').onchange = (e) => apply({ loupeShape: e.target.value });
     bindRange('#lpZoom', '#lpZoomV', 'loupeZoom', '×', true);
     bindRange('#lpSize', '#lpSizeV', 'loupeSize', 'px');
@@ -585,32 +582,205 @@ async function openSyncPanel() {
   });
 }
 
+const DEFAULT_SHORTCUTS_UI = {
+  loupeToggle: 'M',
+  loupeShape: 'Shift+M',
+  loupeSmaller: '[',
+  loupeLarger: ']',
+  adjustments: 'I',
+  autoScroll: 'S',
+  toggleInvert: 'D',
+  fullscreen: 'F',
+  fullscreenAlt: 'F11',
+  reader: 'Alt+R',
+  nextChapter: 'N',
+  prevChapter: 'P',
+  scrollDown: 'J',
+  scrollUp: 'K',
+  zoomIn: 'Ctrl+=',
+  zoomOut: 'Ctrl+-',
+  zoomReset: 'Ctrl+0',
+  newTab: 'Ctrl+T',
+  closeTab: 'Ctrl+W',
+  focusUrl: 'Ctrl+L',
+  find: 'Ctrl+F',
+  openLocal: 'Ctrl+O',
+  help: 'F1'
+};
+
+const SHORTCUT_DEFS = [
+  ['fullscreen', 'Toggle Fullscreen (Locked)'],
+  ['fullscreenAlt', 'Fullscreen Alternate Key'],
+  ['zoomIn', 'Zoom In'],
+  ['zoomOut', 'Zoom Out'],
+  ['zoomReset', 'Reset Zoom (100%)'],
+  ['reader', 'Open Reader Mode'],
+  ['autoScroll', 'Toggle Auto-Scroll'],
+  ['nextChapter', 'Next Chapter'],
+  ['prevChapter', 'Previous Chapter'],
+  ['scrollDown', 'Scroll Down'],
+  ['scrollUp', 'Scroll Up'],
+  ['adjustments', 'Image Adjustments'],
+  ['toggleInvert', 'Night Invert'],
+  ['loupeToggle', 'Magnifying Glass (Loupe)'],
+  ['loupeShape', 'Loupe Shape (Circle / Rect)'],
+  ['loupeSmaller', 'Loupe Smaller'],
+  ['loupeLarger', 'Loupe Larger'],
+  ['newTab', 'New Tab'],
+  ['closeTab', 'Close Tab'],
+  ['focusUrl', 'Focus Address Bar'],
+  ['find', 'Find in Page'],
+  ['openLocal', 'Open Local CBZ / ZIP'],
+  ['help', 'Open Shortcuts Editor']
+];
+
+let isRecordingShortcut = false;
+let activeShortcutRecorder = null;
+
+function eventToCombo(e) {
+  const keyRaw = e.key || '';
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(keyRaw)) return '';
+  const parts = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.metaKey) parts.push('Meta');
+  let k = keyRaw;
+  if (k === ' ') k = 'Space';
+  else if (k === '+') k = '=';
+  else if (k === '_') k = '-';
+  else if (k.length === 1) k = k.toUpperCase();
+  if (k.length === 1 && !/[A-Z0-9]/.test(k) && parts.length === 1 && parts[0] === 'Shift') {
+    parts.length = 0;
+  }
+  parts.push(k);
+  return parts.join('+');
+}
+
+function matchesCombo(e, combo) {
+  if (!combo || typeof combo !== 'string') return false;
+  const ev = eventToCombo(e);
+  if (!ev) return false;
+  const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, '').replace('ctrl++', 'ctrl+=').replace('ctrl+_', 'ctrl+-');
+  return norm(ev) === norm(combo);
+}
+
+function currentShortcuts() {
+  return { ...DEFAULT_SHORTCUTS_UI, ...(state?.settings?.shortcuts || {}) };
+}
+
 function openShortcutsPanel() {
-  openModal('Keyboard & Mouse Shortcuts (YACReader)', (body) => {
-    const items = [
-      ['Middle Mouse (Hold/Click)', 'Loupe Zoom'],
-      ['Wheel (while Loupe open)', 'Zoom 1.5×–5×'],
-      ['M / Shift+M', 'Loupe / Shape'],
-      ['[ / ]', 'Loupe Size'],
-      ['I', 'Image Adjustments'],
-      ['S', 'Auto-Scroll'],
-      ['D', 'Night Invert'],
-      ['F / F11', 'Zero-UI Fullscreen'],
-      ['Alt + R', 'Reader Mode'],
-      ['N / P', 'Next / Prev Chapter'],
-      ['J / K', 'Scroll Down / Up'],
-      ['Ctrl + Wheel / +/- / 0', 'Zoom Page / Reset'],
-      ['Ctrl + T / W / L / F', 'Tab / Close / URL / Find']
-    ];
-    const grid = document.createElement('div');
-    grid.className = 'shortcuts-grid';
-    items.forEach(([k, v]) => {
-      const el = document.createElement('div');
-      el.className = 'shortcut-item';
-      el.innerHTML = `<kbd>${k}</kbd><span>${v}</span>`;
-      grid.appendChild(el);
-    });
-    body.appendChild(grid);
+  openModal('Keyboard Shortcuts — Click Edit to Customize', (body) => {
+    const info = document.createElement('div');
+    info.style.cssText = 'font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.4';
+    info.innerHTML = 'Mouse: <strong>Ctrl + Mouse Wheel</strong> zooms page/reader • <strong>Middle Mouse</strong> works normally (zoom shortcut removed) • <strong>Esc</strong> or <strong>F11</strong> exits locked fullscreen.';
+    body.appendChild(info);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'shortcut-list';
+    body.appendChild(listEl);
+
+    const footer = document.createElement('div');
+    footer.className = 'btn-row';
+    footer.style.marginTop = '10px';
+    footer.innerHTML = '<button id="scResetAll" class="secondary-btn">↺ Reset All Defaults</button>';
+    body.appendChild(footer);
+
+    const stopRecording = () => {
+      if (activeShortcutRecorder) {
+        window.removeEventListener('keydown', activeShortcutRecorder, true);
+        activeShortcutRecorder = null;
+      }
+      isRecordingShortcut = false;
+    };
+
+    const renderList = () => {
+      stopRecording();
+      const map = currentShortcuts();
+      listEl.innerHTML = '';
+      SHORTCUT_DEFS.forEach(([id, label]) => {
+        const val = map[id] || '';
+        const row = document.createElement('div');
+        row.className = 'shortcut-edit-row';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'sc-label';
+        lbl.textContent = label;
+
+        const actions = document.createElement('div');
+        actions.className = 'sc-actions';
+
+        const kbd = document.createElement('kbd');
+        kbd.className = 'sc-key' + (val ? '' : ' empty');
+        kbd.textContent = val || 'Disabled';
+
+        const btnEdit = document.createElement('button');
+        btnEdit.className = 'secondary-btn';
+        btnEdit.style.cssText = 'padding:3px 9px;font-size:11.5px';
+        btnEdit.textContent = 'Edit';
+        btnEdit.onclick = () => {
+          if (isRecordingShortcut) { renderList(); return; }
+          isRecordingShortcut = true;
+          kbd.className = 'sc-key recording';
+          kbd.textContent = 'Press keys…';
+          btnEdit.textContent = 'Cancel';
+
+          activeShortcutRecorder = async (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (ev.key === 'Escape') { renderList(); return; }
+            const combo = eventToCombo(ev);
+            if (!combo) return;
+            const nextMap = { ...currentShortcuts() };
+            let clearedName = '';
+            const norm = (s) => (s || '').trim().toLowerCase();
+            for (const [otherId, otherLabel] of SHORTCUT_DEFS) {
+              if (otherId !== id && norm(nextMap[otherId]) === norm(combo)) {
+                nextMap[otherId] = '';
+                clearedName = otherLabel;
+              }
+            }
+            nextMap[id] = combo;
+            if (state?.settings) state.settings.shortcuts = nextMap;
+            await window.kuroUI.updateSettings({ shortcuts: nextMap });
+            showToast(clearedName ? `Bound ${combo} to ${label} (cleared ${clearedName})` : `Saved ${label}: ${combo}`);
+            renderList();
+          };
+          window.addEventListener('keydown', activeShortcutRecorder, true);
+        };
+
+        const btnClear = document.createElement('button');
+        btnClear.className = 'secondary-btn';
+        btnClear.style.cssText = 'padding:3px 8px;font-size:11.5px;color:#ff8f8f';
+        btnClear.textContent = '✕';
+        btnClear.title = 'Disable this shortcut';
+        btnClear.disabled = !val;
+        btnClear.onclick = async () => {
+          const nextMap = { ...currentShortcuts(), [id]: '' };
+          if (state?.settings) state.settings.shortcuts = nextMap;
+          await window.kuroUI.updateSettings({ shortcuts: nextMap });
+          showToast(`Disabled shortcut: ${label}`);
+          renderList();
+        };
+
+        actions.appendChild(kbd);
+        actions.appendChild(btnEdit);
+        actions.appendChild(btnClear);
+        row.appendChild(lbl);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    };
+
+    footer.querySelector('#scResetAll').onclick = async () => {
+      const defaults = { ...DEFAULT_SHORTCUTS_UI };
+      if (state?.settings) state.settings.shortcuts = defaults;
+      await window.kuroUI.updateSettings({ shortcuts: defaults });
+      showToast('All shortcuts reset to defaults');
+      renderList();
+    };
+
+    renderList();
   });
 }
 
@@ -741,12 +911,6 @@ function updateReaderLoupe(x, y) {
   }
 }
 
-$('readerStage').addEventListener('mousedown', (e) => {
-  if (e.button === 1) { e.preventDefault(); rdLoupeActive = true; $('rdLoupeEl').classList.remove('hidden'); updateReaderLoupe(e.clientX, e.clientY); }
-});
-$('readerStage').addEventListener('mouseup', (e) => {
-  if (e.button === 1 && state?.settings?.loupeMode === 'hold') { rdLoupeActive = false; $('rdLoupeEl').classList.add('hidden'); }
-});
 $('readerStage').addEventListener('mousemove', (e) => { rdLastX = e.clientX; rdLastY = e.clientY; if (rdLoupeActive) updateReaderLoupe(e.clientX, e.clientY); });
 $('readerStage').addEventListener('wheel', (e) => {
   if (rdLoupeActive) {
@@ -813,23 +977,45 @@ $('findClose').onclick = () => { $('findBar').classList.add('hidden'); window.ku
 
 // Global keyboard shortcuts when browser chrome/home has focus
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey && e.key.toLowerCase() === 'o') { e.preventDefault(); window.kuroUI.openLocalArchive(); }
-  if (e.key === 'F11') { e.preventDefault(); window.kuroUI.toggleFullscreen(); }
-  if (e.key === 'F1') { e.preventDefault(); openShortcutsPanel(); }
-  if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); window.kuroUI.createTab(HOME_URL, false); }
-  if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); $('urlInput').focus(); $('urlInput').select(); }
+  if (isRecordingShortcut) return;
+  const tag = (e.target && e.target.tagName) || '';
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
+  const sc = currentShortcuts();
+  const hasMod = e.ctrlKey || e.altKey || e.metaKey;
+
+  if (e.key === 'F11' || matchesCombo(e, sc.fullscreenAlt)) { e.preventDefault(); window.kuroUI.toggleFullscreen(); return; }
+  if (matchesCombo(e, sc.help)) { e.preventDefault(); openShortcutsPanel(); return; }
+  if (matchesCombo(e, sc.openLocal)) { e.preventDefault(); window.kuroUI.openLocalArchive(); return; }
+  if (matchesCombo(e, sc.newTab)) { e.preventDefault(); window.kuroUI.createTab(HOME_URL, false); return; }
+  if (matchesCombo(e, sc.focusUrl)) { e.preventDefault(); $('urlInput').focus(); $('urlInput').select(); return; }
+  if (matchesCombo(e, sc.find)) { e.preventDefault(); $('findBar').classList.remove('hidden'); $('findInput').focus(); return; }
+  if (matchesCombo(e, sc.reader)) { e.preventDefault(); window.kuroUI.extractChapter(); return; }
+
   if (!$('readerOverlay').classList.contains('hidden')) {
-    if (e.ctrlKey && (e.key === '+' || e.key === '=')) { e.preventDefault(); readerZoom = Math.min(3.0, Math.round((readerZoom + 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
-    if (e.ctrlKey && (e.key === '-' || e.key === '_')) { e.preventDefault(); readerZoom = Math.max(0.4, Math.round((readerZoom - 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
-    if (e.ctrlKey && e.key === '0') { e.preventDefault(); readerZoom = 1.0; applyReaderZoom(); showToast('Reader Zoom: 100%'); return; }
+    if (matchesCombo(e, sc.zoomIn)) { e.preventDefault(); readerZoom = Math.min(3.0, Math.round((readerZoom + 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
+    if (matchesCombo(e, sc.zoomOut)) { e.preventDefault(); readerZoom = Math.max(0.4, Math.round((readerZoom - 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
+    if (matchesCombo(e, sc.zoomReset)) { e.preventDefault(); readerZoom = 1.0; applyReaderZoom(); showToast('Reader Zoom: 100%'); return; }
+    if (e.key === 'Escape') { $('rdClose').click(); return; }
+    if (typing && !hasMod) return;
     if (e.key === 'ArrowRight' || e.key === 'd') rdStep($('rdMode').value === 'rtl' ? -1 : 1);
     if (e.key === 'ArrowLeft' || e.key === 'a') rdStep($('rdMode').value === 'rtl' ? 1 : -1);
-    if (e.key === 'Escape') $('rdClose').click();
-  } else if (e.ctrlKey && !e.altKey) {
-    if (e.key === '+' || e.key === '=') { e.preventDefault(); window.kuroUI.pageZoom(0.1); }
-    else if (e.key === '-' || e.key === '_') { e.preventDefault(); window.kuroUI.pageZoom(-0.1); }
-    else if (e.key === '0') { e.preventDefault(); window.kuroUI.pageZoomReset(); }
+    return;
   }
+
+  if (e.key === 'Escape') {
+    if (!$('modalBackdrop').classList.contains('hidden')) { closeModal(); return; }
+    window.kuroUI.toggleFullscreen(false);
+    return;
+  }
+  if (matchesCombo(e, sc.zoomIn)) { e.preventDefault(); window.kuroUI.pageZoom(0.1); return; }
+  if (matchesCombo(e, sc.zoomOut)) { e.preventDefault(); window.kuroUI.pageZoom(-0.1); return; }
+  if (matchesCombo(e, sc.zoomReset)) { e.preventDefault(); window.kuroUI.pageZoomReset(); return; }
+  if (typing && !hasMod) return;
+  if (matchesCombo(e, sc.fullscreen)) { e.preventDefault(); window.kuroUI.toggleFullscreen(); return; }
+  if (matchesCombo(e, sc.adjustments)) { e.preventDefault(); openAdjustmentsPanel(); return; }
+  if (matchesCombo(e, sc.autoScroll)) { e.preventDefault(); window.kuroUI.toggleAutoScroll(); return; }
+  if (matchesCombo(e, sc.loupeToggle)) { e.preventDefault(); window.kuroUI.toggleLoupe(); return; }
+  if (!hasMod && e.key === '?') { openShortcutsPanel(); }
 });
 
 // Events from main process
@@ -850,6 +1036,7 @@ window.kuroUI.onEvent((channel, payload) => {
     else if (payload === 'help') openShortcutsPanel();
     else if (payload === 'focusUrl') { $('urlInput').focus(); $('urlInput').select(); }
     else if (payload === 'find') { $('findBar').classList.remove('hidden'); $('findInput').focus(); }
+    else if (payload === 'openLocal') window.kuroUI.openLocalArchive();
   }
 });
 

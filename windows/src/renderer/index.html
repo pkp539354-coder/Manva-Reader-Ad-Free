@@ -38,11 +38,11 @@
         <button id="btnBookmark" type="button" class="inline-btn" title="Bookmark Page">☆</button>
       </form>
 
-      <button id="btnLoupe" class="tool-btn" title="YACReader Magnifying Glass (Middle Mouse / M)">🔍</button>
+      <button id="btnLoupe" class="tool-btn" title="Magnifying Glass (Customizable Shortcut, default M)">🔍</button>
       <button id="btnAdjust" class="tool-btn" title="YACReader Image Adjustments (I)">◐</button>
       <button id="btnAutoScroll" class="tool-btn" title="Smooth Auto-Scroll (S)">⇅</button>
       <button id="btnReader" class="tool-btn teal" title="Reader Mode: Web Chapter (Alt+R)">📖</button>
-      <button id="btnFullscreen" class="tool-btn" title="Zero-UI Fullscreen (F / F11)">⛶</button>
+      <button id="btnFullscreen" class="tool-btn" title="Locked Fullscreen (F11 / Esc to exit)">⛶</button>
 
       <button id="btnShields" class="shields-btn" title="Brave-Style Shields Ad Blocker">
         <span class="shield-icon">🛡</span>
@@ -70,7 +70,7 @@
       <div class="home-hero">
         <div>
           <h1>KuroShield <span class="tag-pc">Windows • YACReader Edition</span></h1>
-          <p>Brave-style ad-free browser + YACReader middle-mouse magnifying glass, live image adjustments, double-page spread, local CBZ/ZIP reader &amp; encrypted Android↔PC tab sync.</p>
+          <p>Brave-style ad-free browser + magnifying glass, live image adjustments, double-page spread, local CBZ/ZIP reader, editable shortcuts &amp; encrypted Android↔PC tab sync.</p>
         </div>
         <div class="hero-actions">
           <button id="homeOpenCbz" class="primary-btn">Open CBZ / ZIP</button>
@@ -88,13 +88,13 @@
 
       <!-- YACReader Shortcut Strip -->
       <div class="tips-bar">
-        <span><kbd>Middle Mouse</kbd> / <kbd>M</kbd> Magnifying Glass</span>
-        <span><kbd>Wheel + Loupe</kbd> Zoom 1.5×–5×</span>
+        <span><kbd>M</kbd> Magnifying Glass</span>
+        <span><kbd>Ctrl + Wheel</kbd> Zoom Page</span>
         <span><kbd>Shift+M</kbd> Circle/Rect</span>
         <span><kbd>I</kbd> Image Filters</span>
         <span><kbd>S</kbd> Auto-Scroll</span>
-        <span><kbd>F</kbd> Fullscreen</span>
-        <span><kbd>?</kbd> All Shortcuts</span>
+        <span><kbd>F11 / Esc</kbd> Exit Fullscreen</span>
+        <span><kbd>F1</kbd> Edit Shortcuts</span>
       </div>
 
       <!-- Continue Reading -->
@@ -121,7 +121,7 @@
         <button id="homeBtnHistory" class="secondary-btn">🕘 History</button>
         <button id="homeBtnBookmarks" class="secondary-btn">★ Bookmarks</button>
         <button id="homeBtnShields" class="secondary-btn">🛡 Shields &amp; Filter Lists</button>
-        <button id="homeBtnShortcuts" class="secondary-btn">⌨ Shortcuts Cheat Sheet</button>
+        <button id="homeBtnShortcuts" class="secondary-btn">⌨ Edit Shortcuts</button>
       </div>
     </div>
   </main>
@@ -151,7 +151,7 @@
         <option value="ltr">Comic (LTR)</option>
         <option value="spread">Double-Page Spread</option>
       </select>
-      <button id="rdLoupe" class="tool-btn" title="Middle-Mouse Loupe (M)">🔍</button>
+      <button id="rdLoupe" class="tool-btn" title="Magnifying Glass (Customizable Shortcut, default M)">🔍</button>
       <button id="rdAdjust" class="tool-btn" title="Image Adjustments (I)">◐</button>
       <button id="rdTrack" class="secondary-btn">Save to Library</button>
     </div>
