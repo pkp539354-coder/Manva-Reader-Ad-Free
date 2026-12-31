@@ -358,7 +358,7 @@ function openBookmarksPanel() {
 }
 
 function openMenuPanel() {
-  openModal('P K Reader Menu & Tools', (body) => {
+  openModal('KuroShield Menu & Tools', (body) => {
     body.innerHTML = `
       <div class="btn-row">
         <button id="mCbz" class="primary-btn">Open Local CBZ / ZIP</button>

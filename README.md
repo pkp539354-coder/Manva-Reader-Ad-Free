@@ -1,21 +1,20 @@
-# P K Reader
+# KuroShield
 
 An Android & Windows **tabbed browser** with **Brave/uBlock ad, tracker, and popup blocking**, a **Kuro Reader-style Local Comic Reader**, **YACReader PC features**, and **optional encrypted Phone ↔ PC Sync** (off by default — 100% local unless you enable it).
 
-## Download — Unified Release **v1.8.1** (Android + Windows PC)
+## Download — Unified Release **v1.8.2** (Android + Windows PC)
 
-All downloads live together on the **[v1.8.1 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.1)**:
+All downloads live together on the **[v1.8.2 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.2)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[P-K-Reader-v1.8.1.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.1/P-K-Reader-v1.8.1.apk)** | Same v1.8.0 Android build (unchanged) |
-| **Windows PC (Portable)** | **[P-K-Reader-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.1/P-K-Reader-Windows-Portable.exe)** | Hidden scrollbars + Ctrl+Wheel zoom |
-| **Windows PC (Installer)** | **[P-K-Reader-Windows-1.8.1-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.1/P-K-Reader-Windows-1.8.1-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.8.2.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-v1.8.2.apk)** | Restored **KuroShield** app name + all v1.8.0 features |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-Windows-Portable.exe)** | Restored **KuroShield** name + hidden scrollbars + Ctrl+Wheel zoom |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.2-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.2/KuroShield-Windows-1.8.2-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.8.1 (Windows PC Only — Mobile Unchanged)
-- **Hidden Scrollbars Everywhere on PC:** Visually hides the right-side (and bottom) scrollbar on **every website** inside `P K Reader` as well as in the PC app UI & Reader overlay — using both Electron `insertCSS` (user origin) and preload CSS, while keeping mouse-wheel, trackpad, arrow/J/K, and auto-scroll working smoothly.
-- **`Ctrl + Mouse Wheel` Zoom (PC):** Fixed `Ctrl + Mouse Wheel` zooming (Electron `WebContentsView` didn't handle it natively) — now zooms smoothly `40%`–`300%` on both live websites and inside the native Reader Overlay, including trackpad pinch and **`Ctrl + +` / `Ctrl + -` / `Ctrl + 0`**.
-- Keeps **`P K Reader`** rebrand, auto-create Secret Gist UX, **10-minute default configurable sync** (`1`/`5`/`10`/`15`/`30`/`60` mins), **AES-256-GCM encryption**, **Kuro Reader-style Local Comic Reader** (Android), **official WEBTOON App handoff** (Android), simple YACReader-style icon, and **81,122 built-in uBlock/EasyList rules**.
+### What's New in v1.8.2
+- **Restored App Name (`KuroShield`):** Reverted the display name, titles, and release filenames back from `P K Reader` to **`KuroShield`** across both Android and Windows.
+- Keeps everything from `v1.8.1` & `v1.8.0`: **hidden scrollbars on every website (PC)**, **`Ctrl + Mouse Wheel` zoom (`40%`–`300%`, PC)**, **auto-create Secret Gist UX (PC)**, **10-minute default configurable sync** (`1`/`5`/`10`/`15`/`30`/`60` mins), **AES-256-GCM encryption**, **Kuro Reader-style Local Comic Reader** (Android), **official WEBTOON App handoff** (Android), simple YACReader-style icon, and **81,122 built-in uBlock/EasyList rules**.
 
 ### How to Set Up Sync (Once, ~1 Minute)
 1. On GitHub, open **Settings → Developer settings → Personal access tokens** and create a token with **Gists: Read and write** (fine-grained) or tick **`gist`** (classic). Never paste tokens into chat or public repos!
@@ -24,9 +23,9 @@ All downloads live together on the **[v1.8.1 Release Page](https://github.com/pk
 4. Done! Both devices sync automatically every **10 minutes** while open (or immediately with **Push Now** / **Pull Now**).
 
 ### How to install on Android
-1. Tap **P-K-Reader-v1.8.1.apk** above on your phone.
+1. Tap **KuroShield-v1.8.2.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
-3. Open **P K Reader**!
+3. Open **KuroShield**!
 
 ### Windows PC (YACReader Edition) Highlights
 - **Middle Mouse Button Magnifying Glass (Loupe)** — hold/toggle, scroll wheel zooms `1.5×`–`5.0×`, `Shift+M` switches Circle/Rectangle, `[`/`]` resizes, works over both high-res `<img>` and `<canvas>` readers!

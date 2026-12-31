@@ -156,7 +156,7 @@ class AdBlockEngine {
 
   _fetchText(url) {
     return new Promise((resolve, reject) => {
-      const req = https.get(url, { headers: { 'User-Agent': 'PKReader-Desktop/1.8.0' }, timeout: 15000 }, (res) => {
+      const req = https.get(url, { headers: { 'User-Agent': 'KuroShield-Desktop/1.8.2' }, timeout: 15000 }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
           return this._fetchText(res.headers.location).then(resolve, reject);

@@ -31,15 +31,15 @@ jobs:
           attach_for_tag() {
             local t="$1"
             local commit_ref="$2"
-            local tmp_apk="/tmp/P-K-Reader-${t}.apk"
+            local tmp_apk="/tmp/KuroShield-${t}.apk"
             if git show "${commit_ref}:releases/KuroShield.apk" > "$tmp_apk" 2>/dev/null; then
               ls -lh "$tmp_apk"
               # Ensure release exists
               if ! gh release view "$t" >/dev/null 2>&1; then
-                gh release create "$t" --title "P K Reader ${t}" --notes "Automated release asset for ${t}."
+                gh release create "$t" --title "KuroShield ${t}" --notes "Automated release asset for ${t}."
               fi
-              cp "$tmp_apk" /tmp/P-K-Reader.apk
-              gh release upload "$t" /tmp/P-K-Reader.apk "$tmp_apk" --clobber
+              cp "$tmp_apk" /tmp/KuroShield.apk
+              gh release upload "$t" /tmp/KuroShield.apk "$tmp_apk" --clobber
               echo "Uploaded assets for $t"
             else
               echo "No releases/KuroShield.apk found at ref $commit_ref for $t"

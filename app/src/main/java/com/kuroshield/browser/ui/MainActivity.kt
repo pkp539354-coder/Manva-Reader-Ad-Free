@@ -1094,7 +1094,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
             val req = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(fileName)
-                setDescription("Downloading via P K Reader")
+                setDescription("Downloading via KuroShield")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 addRequestHeader("User-Agent", userAgent)
@@ -1596,7 +1596,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 val isWt = WebtoonAppHelper.isWebtoonUrl(url)
                 val opts = mutableListOf<String>()
                 if (isWt) opts.add("Open in WEBTOON App")
-                opts.add("Open in P K Reader Browser")
+                opts.add("Open in KuroShield Browser")
                 opts.add("Change Reading Status")
                 opts.add("Remove from Library")
                 AlertDialog.Builder(this)
@@ -1607,7 +1607,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                                 dialog.dismiss()
                                 WebtoonAppHelper.openInWebtoonApp(this, url) { openInBrowser(it) }
                             }
-                            "Open in P K Reader Browser" -> {
+                            "Open in KuroShield Browser" -> {
                                 dialog.dismiss()
                                 openInBrowser(url)
                             }
@@ -1707,7 +1707,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             adapter.submit(list)
             tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-            tvEmpty.text = "No local comics yet.\nTap '+ Import' to open CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, or an image folder!\n\nYou can also tap any comic file in your File Manager and choose P K Reader."
+            tvEmpty.text = "No local comics yet.\nTap '+ Import' to open CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, or an image folder!\n\nYou can also tap any comic file in your File Manager and choose KuroShield."
         }
         localShelfRefreshCallback = { runOnUiThread { refresh() } }
         dialog.setOnDismissListener { localShelfRefreshCallback = null }
@@ -1731,7 +1731,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             onDelete = { comic ->
                 AlertDialog.Builder(this)
                     .setTitle("Remove from Shelf?")
-                    .setMessage("Remove \"${comic.title}\" from P K Reader Local Reader? (Your original file won't be deleted unless it was imported from a temporary Open-With link.)")
+                    .setMessage("Remove \"${comic.title}\" from KuroShield Local Reader? (Your original file won't be deleted unless it was imported from a temporary Open-With link.)")
                     .setPositiveButton("Remove") { _, _ ->
                         app.localComicEngine.deleteComic(comic)
                         refresh()
@@ -2024,7 +2024,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             "Restore Open Tabs on Restart: ${if (store.settings.restoreTabsOnStart) "ON" else "OFF"}",
             "Clear Browsing History & Cookies",
             "Clear Manga Image Cache",
-            "About P K Reader v1.8 (Local Reader + WEBTOON App)"
+            "About KuroShield v1.8 (Local Reader + WEBTOON App)"
         )
         val sessionMins = ((System.currentTimeMillis() - sessionStartMs) / 60_000L).toInt()
         AlertDialog.Builder(this)
@@ -2073,7 +2073,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         store.saveSettings()
                         Toast.makeText(
                             this,
-                            if (store.settings.openWebtoonInApp) "WEBTOON library items open in WEBTOON app" else "WEBTOON library items open in P K Reader browser",
+                            if (store.settings.openWebtoonInApp) "WEBTOON library items open in WEBTOON app" else "WEBTOON library items open in KuroShield browser",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -2093,7 +2093,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     13 -> AlertDialog.Builder(this)
-                        .setTitle("P K Reader v1.8.0")
+                        .setTitle("KuroShield v1.8.2")
                         .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (default every 10 mins, configurable; works on 4G/5G & hotspot)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
                         .setPositiveButton("OK", null)
                         .setNeutralButton("Sync Settings") { _, _ -> showSyncDialog() }
@@ -2265,7 +2265,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 return@setOnClickListener
             }
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("P K Reader Gist ID", id))
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("KuroShield Gist ID", id))
             Toast.makeText(this, "Copied Gist ID!", Toast.LENGTH_SHORT).show()
         }
 
@@ -2320,13 +2320,13 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         AlertDialog.Builder(this)
             .setTitle("How Phone ↔ PC Sync Works")
             .setMessage(
-                "P K Reader syncs using ONE private (secret) GitHub Gist file (~5–20 KB).\n" +
+                "KuroShield syncs using ONE private (secret) GitHub Gist file (~5–20 KB).\n" +
                     "It works over 4G/5G mobile data, hotspot, and Wi-Fi — no home Wi-Fi or servers needed!\n\n" +
                     "Setup (once, ~1 minute):\n" +
                     "1. Open github.com/settings/tokens?type=beta (or Classic tokens) and create a token with ONLY the 'gist' permission.\n" +
-                    "2. Paste that token in Android P K Reader → tap 'Create Gist'.\n" +
+                    "2. Paste that token in Android KuroShield → tap 'Create Gist'.\n" +
                     "3. Optionally enter a secret Encryption Passphrase (AES-256-GCM so even GitHub only sees scrambled data).\n" +
-                    "4. On Windows P K Reader → click the Sync (⇄) button, paste the SAME token, Gist ID, and passphrase, then click Save!\n\n" +
+                    "4. On Windows KuroShield → click the Sync (⇄) button, paste the SAME token, Gist ID, and passphrase, then click Save!\n\n" +
                     "What syncs: open public tabs, active page, manga library progress, bookmarks & scroll positions.\n" +
                     "Never synced: Private tabs, cookies/logins, or local CBZ/CBR/PDF files."
             )
