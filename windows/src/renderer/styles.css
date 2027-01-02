@@ -142,8 +142,9 @@ kbd { background: var(--elevated); border: 1px solid var(--border); color: var(-
 .shortcut-edit-row kbd.sc-key.empty { color: var(--muted); font-style: italic; }
 .shortcut-edit-row kbd.sc-key.recording { border-color: var(--ember); color: var(--ember); background: rgba(255,107,53,0.12); }
 
-/* ---- Native YACReader Reader Overlay (True Fullscreen + Lossless Quality + Virtualized Scroll) ---- */
-#readerOverlay { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; flex-direction: column; }
+/* ---- Native YACReader Reader Overlay (Opens as a real tab! Full-viewport in fullscreen) ---- */
+#readerOverlay { position: fixed; top: 86px; left: 0; right: 0; bottom: 0; z-index: 15; background: #000; display: flex; flex-direction: column; }
+#readerOverlay.is-fullscreen { top: 0; z-index: 200; }
 #readerOverlay.hud-hidden #readerTop,
 #readerOverlay.hud-hidden #readerBottom,
 #readerOverlay.hud-hidden .chapter-end-nav { display: none !important; }

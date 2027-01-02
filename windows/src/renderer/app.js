@@ -1,4 +1,5 @@
 const HOME_URL = 'kuro://home';
+const READER_URL = 'kuro://reader';
 const $ = (id) => document.getElementById(id);
 
 let state = null;
@@ -8,6 +9,8 @@ let readerPageIdx = 0;
 let rdLoupeActive = false;
 let rdLastX = 0;
 let rdLastY = 0;
+const readerTabStates = new Map();
+let activeReaderTabId = null;
 
 function showToast(msg) {
   const el = $('toast');
@@ -28,14 +31,31 @@ function activeTab() {
   return state?.tabs?.find(t => t.id === state.activeTabId) || null;
 }
 
+function saveActiveReaderTabSnapshot() {
+  if (!activeReaderTabId) return;
+  const entry = readerTabStates.get(activeReaderTabId);
+  if (!entry) return;
+  entry.chapter = readerChapter;
+  entry.pageIdx = readerPageIdx;
+  entry.zoom = typeof readerZoom === 'number' ? readerZoom : 1.0;
+  entry.hudVisible = typeof readerHudVisible === 'boolean' ? readerHudVisible : false;
+  entry.scrollTop = $('readerStage')?.scrollTop || 0;
+}
+
 function render() {
   if (!state) return;
   const tab = activeTab();
   const isHome = !tab || tab.url === HOME_URL;
+  const liveIds = new Set(state.tabs.map(t => t.id));
+  for (const tid of Array.from(readerTabStates.keys())) {
+    if (!liveIds.has(tid)) readerTabStates.delete(tid);
+  }
+  const isReaderTab = !!(tab && tab.url === READER_URL && readerTabStates.has(tab.id));
 
   // Hide chrome in zero-UI fullscreen!
   $('chrome').style.display = state.isFullscreen ? 'none' : '';
   $('homeView').style.top = state.isFullscreen ? '0px' : '86px';
+  $('readerOverlay').classList.toggle('is-fullscreen', !!state.isFullscreen);
 
   // Tab Strip
   const tabList = $('tabList');
@@ -60,21 +80,21 @@ function render() {
 
   // Omnibox & nav buttons
   if (document.activeElement !== $('urlInput')) {
-    $('urlInput').value = isHome ? '' : (tab?.url || '');
+    $('urlInput').value = (isHome || isReaderTab) ? '' : (tab?.url || '');
   }
-  $('btnBack').disabled = isHome && !(tab?.meta?.canBack);
+  $('btnBack').disabled = (isHome || isReaderTab) && !(tab?.meta?.canBack);
   $('btnForward').disabled = !(tab?.meta?.canForward);
   $('btnReload').textContent = tab?.meta?.loading ? '✕' : '↻';
-  $('urlBadge').textContent = tab?.isPrivate ? '🕵' : (tab?.url?.startsWith('https://') ? '🔒' : (isHome ? '🔎' : '⚠'));
+  $('urlBadge').textContent = tab?.isPrivate ? '🕵' : (isReaderTab ? '📖' : (tab?.url?.startsWith('https://') ? '🔒' : (isHome ? '🔎' : '⚠')));
 
-  const isBm = !isHome && state.bookmarks.some(b => b.url === tab?.url);
+  const isBm = !isHome && !isReaderTab && state.bookmarks.some(b => b.url === tab?.url);
   $('btnBookmark').textContent = isBm ? '★' : '☆';
   $('btnBookmark').classList.toggle('bookmarked', isBm);
 
   // Shields badge
   const blocked = (tab?.stats?.ads || 0) + (tab?.stats?.trackers || 0) + (tab?.stats?.popups || 0);
   $('btnShields').classList.toggle('off', !state.settings.globalShieldsEnabled);
-  if (blocked > 0 && !isHome && state.settings.globalShieldsEnabled) {
+  if (blocked > 0 && !isHome && !isReaderTab && state.settings.globalShieldsEnabled) {
     $('shieldCount').style.display = 'grid';
     $('shieldCount').textContent = blocked > 99 ? '99+' : String(blocked);
   } else {
@@ -85,6 +105,47 @@ function render() {
   const syncOn = !!(state.syncState?.enabled && state.syncState?.configured);
   $('btnSync').classList.toggle('teal', syncOn);
   $('btnSync').title = syncOn ? `Cloud Sync ON — ${state.syncState.statusMessage || 'Synced'}` : 'Cloud Sync (Phone ↔ PC)';
+
+  // Switch Reader Overlay cleanly with its tab!
+  const targetReaderId = isReaderTab ? tab.id : null;
+  if (activeReaderTabId && activeReaderTabId !== targetReaderId) {
+    saveActiveReaderTabSnapshot();
+    if (typeof saveLocalReaderProgress === 'function') saveLocalReaderProgress();
+    if (typeof stopReaderAutoScroll === 'function') stopReaderAutoScroll();
+    rdLoupeActive = false;
+    $('rdLoupeEl').classList.add('hidden');
+  }
+  if (isReaderTab) {
+    if (activeReaderTabId !== tab.id) {
+      const saved = readerTabStates.get(tab.id);
+      activeReaderTabId = tab.id;
+      readerChapter = saved.chapter;
+      readerPageIdx = saved.pageIdx || 0;
+      readerZoom = saved.zoom || 1.0;
+      $('rdMangaTitle').textContent = readerChapter.mangaTitle || 'Manga Reader';
+      $('rdChapterTitle').textContent = readerChapter.chapterTitle || '';
+      $('rdMode').value = state?.settings?.readerMode || 'webtoon';
+      const hasPrev = !!(readerChapter.prevChapter || readerChapter.prevChapterUrl);
+      const hasNext = !!(readerChapter.nextChapter || readerChapter.nextChapterUrl);
+      $('rdPrevCh').disabled = !hasPrev;
+      $('rdNextCh').disabled = !hasNext;
+      $('rdChapters').classList.toggle('hidden', !readerChapter.seriesKey);
+      $('rdSlider').max = Math.max(0, (readerChapter.imageUrls?.length || 1) - 1);
+      $('readerOverlay').classList.remove('hidden');
+      setReaderHudVisible(!!saved.hudVisible);
+      applyReaderFilterCss();
+      renderReaderStage();
+      if ($('rdMode').value === 'webtoon') {
+        const stTop = saved.scrollTop || 0;
+        setTimeout(() => { try { $('readerStage').scrollTop = stTop; } catch {} }, 20);
+      }
+    } else {
+      $('readerOverlay').classList.remove('hidden');
+    }
+  } else {
+    activeReaderTabId = null;
+    $('readerOverlay').classList.add('hidden');
+  }
 
   // Home View
   $('homeView').classList.toggle('hidden', !isHome);
@@ -1207,13 +1268,28 @@ function saveLocalReaderProgress() {
 }
 
 function openReader(chapter) {
+  const tabId = chapter.tabId || state?.activeTabId || null;
+  const isSameTab = !!(tabId && activeReaderTabId === tabId);
   const wasHidden = $('readerOverlay').classList.contains('hidden');
   if (wasHidden) rdWasFullscreenBeforeOpen = !!state?.isFullscreen;
+  if (activeReaderTabId && activeReaderTabId !== tabId) {
+    saveActiveReaderTabSnapshot();
+  }
   stopReaderAutoScroll();
   readerChapter = chapter;
   const maxIdx = Math.max(0, (chapter.imageUrls?.length || 1) - 1);
   readerPageIdx = Math.max(0, Math.min(maxIdx, Number(chapter.initialPageIndex) || 0));
   readerZoom = 1.0;
+  activeReaderTabId = tabId;
+  if (tabId) {
+    readerTabStates.set(tabId, {
+      chapter,
+      pageIdx: readerPageIdx,
+      scrollTop: 0,
+      zoom: 1.0,
+      hudVisible: false
+    });
+  }
   $('rdMangaTitle').textContent = chapter.mangaTitle || 'Manga Reader';
   $('rdChapterTitle').textContent = chapter.chapterTitle || '';
   $('rdMode').value = state?.settings?.readerMode || 'webtoon';
@@ -1225,9 +1301,13 @@ function openReader(chapter) {
   $('rdSlider').max = maxIdx;
   $('readerOverlay').classList.remove('hidden');
 
-  // Always launch into pure distraction-free fullscreen; press Esc to reveal controls & Next button!
+  // Always hide controls initially so only Esc / double right-click reveals Next Chapter.
+  // Enter fullscreen on fresh reader tab open; keep window/fullscreen state when reusing an open tab.
   setReaderHudVisible(false);
-  window.kuroUI.toggleFullscreen(true);
+  if (!isSameTab) {
+    window.kuroUI.toggleFullscreen(true);
+  }
+  $('readerOverlay').classList.toggle('is-fullscreen', !isSameTab || !!state?.isFullscreen);
 
   applyReaderFilterCss();
   renderReaderStage();
@@ -1240,7 +1320,9 @@ function openReader(chapter) {
       stage.scrollTop = 0;
     }
   }
-  showToast('Fullscreen • Press Esc or double right-click for controls & Next Chapter');
+  if (!isSameTab) {
+    showToast('Opened in Reader tab • F11 shows tabs • Esc or double right-click for Next Chapter');
+  }
 }
 
 function renderReaderStage() {
@@ -1359,18 +1441,25 @@ $('readerStage').addEventListener('scroll', () => {
   });
 }, { passive: true });
 
-function exitReader(goHome = false) {
+function exitReader(goHome = false, keepTabForNav = false) {
+  const closingTabId = activeReaderTabId;
   stopReaderAutoScroll();
   saveLocalReaderProgress();
+  if (closingTabId) readerTabStates.delete(closingTabId);
+  activeReaderTabId = null;
   $('readerOverlay').classList.add('hidden');
   setReaderHudVisible(false);
   rdLoupeActive = false;
   $('rdLoupeEl').classList.add('hidden');
-  if (!rdWasFullscreenBeforeOpen) {
+  if (!rdWasFullscreenBeforeOpen && state?.isFullscreen) {
     window.kuroUI.toggleFullscreen(false);
   }
   window.kuroUI.setOverlayActive(false);
-  if (goHome) window.kuroUI.navigate(HOME_URL);
+  if (goHome) {
+    window.kuroUI.navigate(HOME_URL);
+  } else if (!keepTabForNav && closingTabId) {
+    window.kuroUI.closeTab(closingTabId);
+  }
 }
 
 $('rdClose').onclick = () => exitReader(false);
@@ -1424,8 +1513,9 @@ $('rdPrevCh').onclick = () => {
     saveLocalReaderProgress();
     window.kuroUI.localLibOpenChapter(readerChapter.prevChapter.seriesKey, readerChapter.prevChapter.path);
   } else if (readerChapter?.prevChapterUrl) {
-    exitReader(false);
-    window.kuroUI.navigate(readerChapter.prevChapterUrl);
+    const url = readerChapter.prevChapterUrl;
+    exitReader(false, true);
+    window.kuroUI.navigate(url);
   }
 };
 $('rdNextCh').onclick = () => {
@@ -1433,8 +1523,9 @@ $('rdNextCh').onclick = () => {
     saveLocalReaderProgress();
     window.kuroUI.localLibOpenChapter(readerChapter.nextChapter.seriesKey, readerChapter.nextChapter.path);
   } else if (readerChapter?.nextChapterUrl) {
-    exitReader(false);
-    window.kuroUI.navigate(readerChapter.nextChapterUrl);
+    const url = readerChapter.nextChapterUrl;
+    exitReader(false, true);
+    window.kuroUI.navigate(url);
   }
 };
 $('rdAdjust').onclick = openAdjustmentsPanel;

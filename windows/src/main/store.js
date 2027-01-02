@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const HOME_URL = 'kuro://home';
+const READER_URL = 'kuro://reader';
 
 const DEFAULT_BOOKMARKS = [
   { title: 'WEBTOON', url: 'https://www.webtoons.com/en/', badge: 'OFFICIAL', subtitle: 'Official free manhwa', color: '#00D564' },
@@ -162,7 +163,7 @@ class LocalStore {
       this._timers = {};
     }
     this._write('settings.json', this.settings);
-    this._write('tabs.json', this.tabs.filter(t => !t.isPrivate));
+    this._write('tabs.json', this.tabs.filter(t => !t.isPrivate && t.url !== READER_URL));
     this._write('history.json', this.history.slice(0, 800));
     this._write('scroll_positions.json', this.scrollPositions);
     this._write('local_library.json', this.localLibrary);
@@ -186,7 +187,7 @@ class LocalStore {
     if (immediate) this._write('local_library.json', this.localLibrary);
     else this._writeDebounced('local_library.json', () => this.localLibrary);
   }
-  saveTabs() { this._writeDebounced('tabs.json', () => this.tabs.filter(t => !t.isPrivate)); }
+  saveTabs() { this._writeDebounced('tabs.json', () => this.tabs.filter(t => !t.isPrivate && t.url !== READER_URL)); }
   saveClosedTabs() { this._write('closed_tabs.json', this.closedTabs.slice(0, 25)); }
   saveSiteShields() { this._write('site_shields.json', this.siteShields); }
   saveScrollPositions() { this._writeDebounced('scroll_positions.json', () => this.scrollPositions); }
@@ -332,4 +333,4 @@ class LocalStore {
   }
 }
 
-module.exports = { LocalStore, HOME_URL, DEFAULT_BOOKMARKS, DEFAULT_SETTINGS };
+module.exports = { LocalStore, HOME_URL, READER_URL, DEFAULT_BOOKMARKS, DEFAULT_SETTINGS };

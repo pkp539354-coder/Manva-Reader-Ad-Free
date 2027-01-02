@@ -2,22 +2,24 @@
 
 An Android & Windows **tabbed browser** with **Brave/uBlock ad, tracker, and popup blocking**, a **Kuro Reader-style Local Comic Reader**, **YACReader PC features**, and **optional encrypted Phone ↔ PC Sync** (off by default — 100% local unless you enable it).
 
-## Download — Unified Release **v1.8.7** (Android + Windows PC)
+## Download — Unified Release **v1.8.8** (Android + Windows PC)
 
-All downloads live together on the **[v1.8.7 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.7)**:
+All downloads live together on the **[v1.8.8 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.8)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[KuroShield-v1.8.7.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.7/KuroShield-v1.8.7.apk)** | Mapped Library Folder + Series Chapter Picker + Prev/Next |
-| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.7/KuroShield-Windows-Portable.exe)** | Double right-click in fullscreen shows Next Chapter |
-| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.7-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.7/KuroShield-Windows-1.8.7-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.8.8.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-v1.8.8.apk)** | Mapped Library Folder + Series Chapter Picker + Prev/Next *(unchanged from v1.8.7)* |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-Windows-Portable.exe)** | Local Reader opens as a real browser tab alongside web tabs |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.8-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-Windows-1.8.8-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.8.7 (Android + Windows PC)
-- **Windows PC — Double Right-Click in Fullscreen:** Double right-clicking anywhere inside the fullscreen Reader now reveals the controls and **`Next Ch. ›`** button (just like pressing **`Esc`**), and double right-clicking again hides them back into pure fullscreen!
-- **Android — Mapped Local Library Folder (YACReader / Koodo Style):**
-  - Open **Library → Local → `+ Folder / File` → `Map Whole Library Folder (Auto-Scan Series)`** to map your entire Manga / Manhwa folder once (supports **CBZ, ZIP, CBR, CBT/TAR, EPUB, PDF, and image folders**).
-  - Automatically groups multi-chapter series cleanly, adds a **Chapter Picker** with **`★ Resume`**, **Rescan**, and **Manage Mapped Folders** (unmapping never deletes files), and wires **`Prev / Next Chapter`** right inside `MangaReaderActivity`!
-- Keeps everything from `v1.8.6`–`v1.8.0`: true zero-UI fullscreen (`Esc` reveals Next Chapter), lossless original-byte manga quality, async parallel `.cbz`/`.zip` extraction + 3-chapter LRU cache + next-chapter pre-extraction, virtualized 60fps scrolling, Fit/BG/Gap/Auto-Scroll controls, normal middle-mouse button, editable shortcuts (`F1`), Undo / Manage / Reset Zapped Elements, hidden scrollbars on all PC sites, `Ctrl + Mouse Wheel` zoom, 10-minute default encrypted sync, WEBTOON App handoff, and **81,122 built-in uBlock/EasyList rules**.
+### What's New in v1.8.8 (Windows PC + Android Unified Release)
+- **Windows PC — Local Reader Opens as a Real Browser Tab (`kuro://reader`):**
+  - Opening any local chapter (from your **Mapped Library**, **Open Single CBZ**, **Open One Folder**, or an **extracted web chapter**) now opens it in its own tab (`📖 Manga Title`) right alongside your website and Home tabs!
+  - Switch freely between Reader tabs and websites without losing your **chapter, page, scroll position, zoom, or HUD state** (press **`F11`** in fullscreen to reveal the tab strip; press **`Esc`** or **double right-click** to reveal the Reader controls & **`Next Ch. ›`** button).
+  - Clicking **Prev / Next Chapter** or picking another chapter from **`☰ Chapters`** inside a Reader tab reuses that tab cleanly; closing the tab (`✕` or `Ctrl+W`) saves your reading progress.
+  - Local Reader tabs stay **private/local-only** (never pushed to Gist Sync and never wiped by remote tab sync).
+- **Android APK:** Same battle-tested `v1.8.7` build (re-attached as `KuroShield-v1.8.8.apk` and `KuroShield.apk` so Android + Windows stay together in one release).
+- Keeps everything from `v1.8.7`–`v1.8.0`: double right-click in PC fullscreen to show Next Chapter, Android Mapped Local Library Folder + Chapter Picker + Prev/Next, true zero-UI fullscreen, lossless original-byte manga quality, async parallel `.cbz`/`.zip` extraction + 3-chapter LRU cache + next-chapter pre-extraction, virtualized 60fps scrolling, Fit/BG/Gap/Auto-Scroll controls, normal middle-mouse button, editable shortcuts (`F1`), Undo / Manage / Reset Zapped Elements, hidden scrollbars on all PC sites, `Ctrl + Mouse Wheel` zoom, 10-minute default encrypted sync, WEBTOON App handoff, and **81,122 built-in uBlock/EasyList rules**.
 
 ### How to Set Up Sync (Once, ~1 Minute)
 1. On GitHub, open **Settings → Developer settings → Personal access tokens** and create a token with **Gists: Read and write** (fine-grained) or tick **`gist`** (classic). Never paste tokens into chat or public repos!
@@ -26,7 +28,7 @@ All downloads live together on the **[v1.8.7 Release Page](https://github.com/pk
 4. Done! Both devices sync automatically every **10 minutes** while open (or immediately with **Push Now** / **Pull Now**).
 
 ### How to install on Android
-1. Tap **KuroShield-v1.8.7.apk** above on your phone.
+1. Tap **KuroShield-v1.8.8.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
 3. Open **KuroShield**!
 

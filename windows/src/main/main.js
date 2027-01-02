@@ -2,7 +2,8 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, dialog, shell } =
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { LocalStore, HOME_URL } = require('./store');
+const { LocalStore, HOME_URL, READER_URL } = require('./store');
+const isInternalUrl = (u) => !u || u === HOME_URL || u === READER_URL || String(u).startsWith('kuro://');
 const { AdBlockEngine } = require('./adblock');
 const { GistSyncEngine } = require('./syncEngine');
 const { openLocalArchive, openLocalFolder, openLocalChapter, preExtractArchive } = require('./comicArchive');
@@ -138,8 +139,8 @@ function buildState() {
 function applyRemoteTabs(remoteTabs, activeUrl) {
   try {
     if (!mainWin || mainWin.isDestroyed() || !Array.isArray(remoteTabs) || !remoteTabs.length) return;
-    const privateTabs = store.tabs.filter(t => t.isPrivate);
-    const existingPublic = store.tabs.filter(t => !t.isPrivate && t.url !== HOME_URL);
+    const privateTabs = store.tabs.filter(t => t.isPrivate || t.url === READER_URL);
+    const existingPublic = store.tabs.filter(t => !t.isPrivate && !isInternalUrl(t.url));
     const pool = [...existingPublic];
     const keptIds = new Set();
     const nextPublic = [];
@@ -225,7 +226,7 @@ function layoutActiveView() {
 
     for (const [id, v] of views.entries()) {
       if (!safeWC(v)) continue;
-      const shouldShow = !overlayActive && tab && id === tab.id && tab.url !== HOME_URL;
+      const shouldShow = !overlayActive && tab && id === tab.id && !isInternalUrl(tab.url);
       if (shouldShow) {
         v.setVisible(true);
         v.setBounds({
@@ -469,14 +470,32 @@ function createTab(url = HOME_URL, isPrivate = false, switchTo = true) {
 
   wc.on('found-in-page', (_e, result) => sendUI('find:result', result));
 
-  if (tab.url !== HOME_URL && (tab.url.startsWith('http://') || tab.url.startsWith('https://') || tab.url.startsWith('file://'))) {
+  if (!isInternalUrl(tab.url) && (tab.url.startsWith('http://') || tab.url.startsWith('https://') || tab.url.startsWith('file://'))) {
     wc.loadURL(tab.url).catch(() => {});
   }
-  if (!isPrivate) store.saveTabs();
+  if (!isPrivate && tab.url !== READER_URL) store.saveTabs();
   if (switchTo) {
     activeTabId = id;
     layoutActiveView();
   }
+  scheduleEmitState(true);
+  return tab;
+}
+
+function openReaderInTab(chapter, reuseActiveReader = false) {
+  const shortTitle = chapter.mangaTitle
+    ? `📖 ${chapter.mangaTitle}`
+    : '📖 Reader';
+  let tab = (reuseActiveReader && getActiveTab()?.url === READER_URL) ? getActiveTab() : null;
+  if (!tab) {
+    tab = createTab(READER_URL, false, false);
+  }
+  tab.title = shortTitle;
+  tab.isManga = true;
+  activeTabId = tab.id;
+  overlayActive = false;
+  sendUI('reader:open', { ...chapter, tabId: tab.id });
+  layoutActiveView();
   scheduleEmitState(true);
   return tab;
 }
@@ -487,19 +506,19 @@ function selectTab(id) {
   activeTabId = id;
   const v = views.get(id);
   const wc = safeWC(v);
-  if (wc && tab.url !== HOME_URL && wc.getURL() === '') {
+  if (wc && !isInternalUrl(tab.url) && wc.getURL() === '') {
     wc.loadURL(tab.url).catch(() => {});
   }
   layoutActiveView();
   scheduleEmitState(true);
-  if (!tab.isPrivate) syncEngine?.schedulePush();
+  if (!tab.isPrivate && tab.url !== READER_URL) syncEngine?.schedulePush();
 }
 
 function closeTab(id) {
   const idx = store.tabs.findIndex(t => t.id === id);
   if (idx === -1) return;
   const [removed] = store.tabs.splice(idx, 1);
-  if (!removed.isPrivate) {
+  if (!removed.isPrivate && removed.url !== READER_URL) {
     store.closedTabs.unshift({ url: removed.url, title: removed.title });
     store.saveClosedTabs();
   }
@@ -528,7 +547,7 @@ function closeTab(id) {
   }
   layoutActiveView();
   scheduleEmitState(true);
-  if (!removed.isPrivate) syncEngine?.schedulePush();
+  if (!removed.isPrivate && removed.url !== READER_URL) syncEngine?.schedulePush();
 }
 
 function setFullscreenState(force) {
@@ -733,9 +752,7 @@ function setupIpc() {
     if (res.canceled || !res.filePaths.length) return { ok: false };
     try {
       const chapter = await openLocalArchive(res.filePaths[0]);
-      overlayActive = true;
-      layoutActiveView();
-      sendUI('reader:open', chapter);
+      openReaderInTab(chapter, false);
       return { ok: true };
     } catch (e) { sendUI('toast', e.message); return { ok: false, error: e.message }; }
   });
@@ -747,9 +764,7 @@ function setupIpc() {
     if (res.canceled || !res.filePaths.length) return { ok: false };
     try {
       const chapter = openLocalFolder(res.filePaths[0]);
-      overlayActive = true;
-      layoutActiveView();
-      sendUI('reader:open', chapter);
+      openReaderInTab(chapter, false);
       return { ok: true };
     } catch (e) { sendUI('toast', e.message); return { ok: false, error: e.message }; }
   });
@@ -800,10 +815,7 @@ function setupIpc() {
     };
     store.saveLocalLibrary(true);
 
-    overlayActive = true;
-    layoutActiveView();
-    sendUI('reader:open', payload);
-    scheduleEmitState(true);
+    openReaderInTab(payload, true);
 
     // Pre-extract next archive chapter quietly in background for instant Next Chapter!
     if (next && next.kind === 'archive') {
@@ -1012,9 +1024,7 @@ function setupIpc() {
     }
     const tab = getActiveTab();
     if (tab) { tab.isManga = true; store.saveTabs(); }
-    overlayActive = true;
-    layoutActiveView();
-    sendUI('reader:open', chapter);
+    openReaderInTab(chapter, false);
   });
 }
 
