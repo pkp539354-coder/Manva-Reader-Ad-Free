@@ -296,18 +296,28 @@ class MangaReaderActivity : AppCompatActivity() {
         }
 
         binding.btnPrevChapter.setOnClickListener {
+            val prevLocalId = chapter?.prevLocalComicId
+            if (!prevLocalId.isNullOrBlank()) {
+                loadLocalChapterById(prevLocalId)
+                return@setOnClickListener
+            }
             val url = chapter?.prevChapterUrl.orEmpty()
             if (url.isBlank()) {
-                Toast.makeText(this, "No previous chapter link detected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No previous chapter available", Toast.LENGTH_SHORT).show()
             } else {
                 loadRemoteChapterUrl(url)
             }
         }
 
         binding.btnNextChapter.setOnClickListener {
+            val nextLocalId = chapter?.nextLocalComicId
+            if (!nextLocalId.isNullOrBlank()) {
+                loadLocalChapterById(nextLocalId)
+                return@setOnClickListener
+            }
             val url = chapter?.nextChapterUrl.orEmpty()
             if (url.isBlank()) {
-                Toast.makeText(this, "No next chapter link detected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No next chapter available", Toast.LENGTH_SHORT).show()
             } else {
                 loadRemoteChapterUrl(url)
             }
@@ -326,14 +336,37 @@ class MangaReaderActivity : AppCompatActivity() {
         })
     }
 
+    private fun loadLocalChapterById(comicId: String) {
+        val target = store.localComics.firstOrNull { it.id == comicId } ?: run {
+            Toast.makeText(this, "Chapter not found — rescan folder", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopAutoScroll()
+        onPageChanged(currentPage)
+        binding.readerLoading.visibility = View.VISIBLE
+        binding.tvReaderLoading.text = "Loading ${target.title}..."
+        lifecycleScope.launch {
+            val res = app.localComicEngine.openComic(target, startFromBeginning = true)
+            binding.readerLoading.visibility = View.GONE
+            if (res.chapter != null) {
+                ReaderSession.currentChapter = res.chapter
+                loadChapter(res.chapter)
+            } else {
+                Toast.makeText(this@MangaReaderActivity, res.error ?: "Could not open chapter", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun loadChapter(newChapter: ExtractedChapter) {
         chapter = newChapter
         currentPage = newChapter.startPageIndex.coerceIn(0, (newChapter.imageUrls.size - 1).coerceAtLeast(0))
 
         binding.tvReaderMangaTitle.text = newChapter.mangaTitle.ifBlank { "Manga Reader" }
         binding.tvReaderChapterTitle.text = newChapter.chapterTitle
-        binding.btnPrevChapter.alpha = if (newChapter.prevChapterUrl.isNotBlank()) 1f else 0.4f
-        binding.btnNextChapter.alpha = if (newChapter.nextChapterUrl.isNotBlank()) 1f else 0.4f
+        val hasPrev = newChapter.prevChapterUrl.isNotBlank() || !newChapter.prevLocalComicId.isNullOrBlank()
+        val hasNext = newChapter.nextChapterUrl.isNotBlank() || !newChapter.nextLocalComicId.isNullOrBlank()
+        binding.btnPrevChapter.alpha = if (hasPrev) 1f else 0.4f
+        binding.btnNextChapter.alpha = if (hasNext) 1f else 0.4f
 
         val isInLib = store.library.any { it.lastReadUrl == newChapter.sourceUrl || it.sourceUrl == newChapter.sourceUrl }
         binding.btnReaderBookmark.setImageResource(if (isInLib) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outline)

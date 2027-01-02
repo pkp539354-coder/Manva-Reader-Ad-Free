@@ -133,6 +133,12 @@ data class OfflineChapter(
     val savedAt: Long = System.currentTimeMillis()
 )
 
+data class LocalLibraryRoot(
+    val uriString: String,
+    val name: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
 data class LocalComic(
     val id: String = UUID.randomUUID().toString(),
     var title: String,
@@ -144,6 +150,8 @@ data class LocalComic(
     var sizeBytes: Long = 0L,
     val isFolder: Boolean = false,
     val imageUris: MutableList<String> = mutableListOf(),
+    var seriesTitle: String = "",
+    var rootFolderUri: String = "",
     var lastReadAt: Long = System.currentTimeMillis(),
     val addedAt: Long = System.currentTimeMillis()
 )
@@ -209,6 +217,8 @@ data class ExtractedChapter(
     val isOffline: Boolean = false,
     val offlineChapterId: String? = null,
     val localComicId: String? = null,
+    val prevLocalComicId: String? = null,
+    val nextLocalComicId: String? = null,
     val startPageIndex: Int = 0
 )
 

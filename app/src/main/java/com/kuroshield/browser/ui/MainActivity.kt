@@ -177,6 +177,25 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         }
     }
 
+    private val pickLibraryRootFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "Mapping library folder...", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val res = app.localComicEngine.mapLibraryFolder(uri)
+                localShelfRefreshCallback?.invoke()
+                if (res.error != null) {
+                    Toast.makeText(this@MainActivity, res.error, Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Mapped! Added ${res.addedCount} item(s) • ${res.totalSeries} series (${res.totalChapters} total)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
     private val pickLocalComicImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) {
             Toast.makeText(this, "Importing ${uris.size} images...", Toast.LENGTH_SHORT).show()
@@ -1727,19 +1746,81 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
     }
 
     // ---- Kuro Reader-Style Local Comic Shelf (Android) ----
-    private fun promptImportLocalComic() {
-        val options = arrayOf(
+    private fun showMappedFoldersDialog(onChanged: () -> Unit) {
+        val roots = store.localLibraryRoots.toList()
+        if (roots.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Mapped Library Folders")
+                .setMessage("No library folder mapped yet. Tap 'Add Folder' to map your Manga / Manhwa folder once — all series and chapters will show up automatically!")
+                .setPositiveButton("Add Folder") { _, _ -> pickLibraryRootFolder.launch(null) }
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+        val names = roots.map { "📁 ${it.name}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Mapped Folders (Tap to Unmap)")
+            .setItems(names) { _, idx ->
+                val r = roots[idx]
+                AlertDialog.Builder(this)
+                    .setTitle("Unmap '${r.name}'?")
+                    .setMessage("This removes the mapped folder from KuroShield's shelf. Your original files will NOT be deleted.")
+                    .setPositiveButton("Unmap") { _, _ ->
+                        app.localComicEngine.unmapLibraryFolder(r.uriString)
+                        onChanged()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setPositiveButton("Add Folder") { _, _ -> pickLibraryRootFolder.launch(null) }
+            .setNeutralButton("Rescan All") { _, _ ->
+                Toast.makeText(this, "Rescanning mapped folders...", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    val res = app.localComicEngine.rescanAllLibraryFolders()
+                    onChanged()
+                    Toast.makeText(
+                        this@MainActivity,
+                        res.error ?: "Rescanned! Added ${res.addedCount} new • ${res.totalSeries} series",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun promptImportLocalComic(onChanged: () -> Unit = { localShelfRefreshCallback?.invoke() }) {
+        val options = mutableListOf(
+            "Map Whole Library Folder (Auto-Scan Series)",
             "Open Comic File (CBZ / ZIP / CBR / CBT / EPUB / PDF)",
-            "Open Image Folder (Natural-Sorted)",
+            "Open Single Image Folder (Natural-Sorted)",
             "Select Multiple Images"
         )
+        if (store.localLibraryRoots.isNotEmpty()) {
+            options.add("Rescan Mapped Library Folders")
+            options.add("Manage Mapped Folders (${store.localLibraryRoots.size})")
+        }
         AlertDialog.Builder(this)
-            .setTitle("Import Local Manhwa / Manga")
-            .setItems(options) { _, which ->
+            .setTitle("Local Library & Import")
+            .setItems(options.toTypedArray()) { _, which ->
                 when (which) {
-                    0 -> pickLocalComicFile.launch(arrayOf("*/*"))
-                    1 -> pickLocalComicFolder.launch(null)
-                    2 -> pickLocalComicImages.launch(arrayOf("image/*"))
+                    0 -> pickLibraryRootFolder.launch(null)
+                    1 -> pickLocalComicFile.launch(arrayOf("*/*"))
+                    2 -> pickLocalComicFolder.launch(null)
+                    3 -> pickLocalComicImages.launch(arrayOf("image/*"))
+                    4 -> {
+                        Toast.makeText(this, "Rescanning library...", Toast.LENGTH_SHORT).show()
+                        lifecycleScope.launch {
+                            val res = app.localComicEngine.rescanAllLibraryFolders()
+                            onChanged()
+                            Toast.makeText(
+                                this@MainActivity,
+                                res.error ?: "Added ${res.addedCount} new • ${res.totalSeries} series",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                    5 -> showMappedFoldersDialog(onChanged)
                 }
             }
             .show()
@@ -1750,29 +1831,18 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         val v = layoutInflater.inflate(R.layout.sheet_list_modal, null)
         dialog.setContentView(v)
 
-        v.findViewById<TextView>(R.id.tvModalTitle).text = "Local Reader"
+        val tvTitle = v.findViewById<TextView>(R.id.tvModalTitle)
         val btnImport = v.findViewById<TextView>(R.id.btnModalAction)
         btnImport.visibility = View.VISIBLE
-        btnImport.text = "+ Import"
+        btnImport.text = "+ Folder / File"
         val etSearch = v.findViewById<EditText>(R.id.etModalSearch)
         etSearch.visibility = View.VISIBLE
-        etSearch.hint = "Search CBZ, CBR, CBT, EPUB, PDF, folders..."
+        etSearch.hint = "Search series, CBZ, CBR, EPUB, PDF, folders..."
         val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
         val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
 
         var q = ""
         lateinit var adapter: LocalComicAdapter
-        fun refresh() {
-            val list = store.localComics.filter {
-                q.isBlank() || it.title.contains(q, true) || it.format.contains(q, true)
-            }.sortedByDescending { it.lastReadAt }
-            adapter.submit(list)
-            tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-            rv.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-            tvEmpty.text = "No local comics yet.\nTap '+ Import' to open CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, or an image folder!\n\nYou can also tap any comic file in your File Manager and choose KuroShield."
-        }
-        localShelfRefreshCallback = { runOnUiThread { refresh() } }
-        dialog.setOnDismissListener { localShelfRefreshCallback = null }
 
         fun openEntry(comic: LocalComic, fromStart: Boolean) {
             dialog.dismiss()
@@ -1788,8 +1858,66 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             }
         }
 
+        fun openSeriesPicker(seriesRep: LocalComic) {
+            val chapters = app.localComicEngine.chaptersForSeries(seriesRep)
+            if (chapters.size <= 1) {
+                openEntry(seriesRep, fromStart = false)
+                return
+            }
+            val defaultCh = chapters.maxByOrNull { it.lastReadAt }?.takeIf { it.lastReadAt > 0L } ?: chapters.first()
+            val labels = chapters.mapIndexed { idx, ch ->
+                val tag = if (ch.id == defaultCh.id && ch.lastReadAt > 0L) "  ★ Resume" else ""
+                "${idx + 1}. ${ch.title} (${ch.format})$tag"
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("${seriesRep.seriesTitle.ifBlank { seriesRep.title }} (${chapters.size} ch)")
+                .setItems(labels) { _, which ->
+                    openEntry(chapters[which], fromStart = false)
+                }
+                .setPositiveButton("Resume: ${defaultCh.title.take(18)}") { _, _ ->
+                    openEntry(defaultCh, fromStart = false)
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+
+        fun refresh() {
+            val rootCount = store.localLibraryRoots.size
+            tvTitle.text = if (rootCount > 0) "Local Library ($rootCount folder${if (rootCount > 1) "s" else ""})" else "Local Reader"
+            val filtered = store.localComics.filter {
+                q.isBlank() || it.title.contains(q, true) || it.seriesTitle.contains(q, true) || it.format.contains(q, true)
+            }
+            // Group mapped multi-chapter series cleanly into one shelf row (just like YACReader / Koodo Reader!)
+            val grouped = linkedMapOf<String, MutableList<LocalComic>>()
+            for (c in filtered) {
+                val key = if (c.seriesTitle.isNotBlank() && c.rootFolderUri.isNotBlank()) {
+                    "SERIES:${c.rootFolderUri}|${c.seriesTitle.lowercase(Locale.US)}"
+                } else {
+                    "SINGLE:${c.id}"
+                }
+                grouped.getOrPut(key) { mutableListOf() }.add(c)
+            }
+            val displayList = grouped.values.map { group ->
+                if (group.size == 1) {
+                    group.first()
+                } else {
+                    val sorted = group.sortedWith { a, b -> com.kuroshield.browser.reader.LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
+                    sorted.maxByOrNull { it.lastReadAt }?.takeIf { it.lastReadAt > 0L } ?: sorted.first()
+                }
+            }.sortedByDescending { it.lastReadAt }
+            adapter.submit(displayList)
+            tvEmpty.visibility = if (displayList.isEmpty()) View.VISIBLE else View.GONE
+            rv.visibility = if (displayList.isEmpty()) View.GONE else View.VISIBLE
+            tvEmpty.text = "No local comics yet.\nTap '+ Folder / File' → 'Map Whole Library Folder' to add your whole Manga/Manhwa library at once!\n\nAlso supports CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF & image folders."
+        }
+        localShelfRefreshCallback = { runOnUiThread { refresh() } }
+        dialog.setOnDismissListener { localShelfRefreshCallback = null }
+
         adapter = LocalComicAdapter(
-            onClick = { comic -> openEntry(comic, fromStart = false) },
+            onClick = { comic ->
+                val chs = app.localComicEngine.chaptersForSeries(comic)
+                if (chs.size > 1) openSeriesPicker(comic) else openEntry(comic, fromStart = false)
+            },
             onDelete = { comic ->
                 AlertDialog.Builder(this)
                     .setTitle("Remove from Shelf?")
@@ -1802,18 +1930,23 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     .show()
             },
             onLongClick = { comic ->
+                val chs = app.localComicEngine.chaptersForSeries(comic)
+                val opts = mutableListOf("Resume Reading", "Start from Page 1", "Reset Progress", "Remove from Shelf")
+                if (chs.size > 1) opts.add(0, "Pick Chapter (${chs.size})")
                 AlertDialog.Builder(this)
-                    .setTitle("${comic.title} (${comic.format})")
-                    .setItems(arrayOf("Resume Reading", "Start from Page 1", "Reset Progress", "Remove from Shelf")) { _, which ->
-                        when (which) {
-                            0 -> openEntry(comic, fromStart = false)
-                            1 -> openEntry(comic, fromStart = true)
-                            2 -> {
+                    .setTitle("${comic.seriesTitle.ifBlank { comic.title }} (${comic.format})")
+                    .setItems(opts.toTypedArray()) { _, which ->
+                        val offset = if (chs.size > 1) 1 else 0
+                        when {
+                            chs.size > 1 && which == 0 -> openSeriesPicker(comic)
+                            which == offset -> openEntry(comic, fromStart = false)
+                            which == offset + 1 -> openEntry(comic, fromStart = true)
+                            which == offset + 2 -> {
                                 comic.lastPageIndex = 0
                                 store.saveLocalComics()
                                 refresh()
                             }
-                            3 -> {
+                            which == offset + 3 -> {
                                 app.localComicEngine.deleteComic(comic)
                                 refresh()
                             }
@@ -1833,7 +1966,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 refresh()
             }
         })
-        btnImport.setOnClickListener { promptImportLocalComic() }
+        btnImport.setOnClickListener { promptImportLocalComic { refresh() } }
         dialog.show()
     }
 
@@ -2155,7 +2288,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                         Toast.makeText(this, "Image cache cleared", Toast.LENGTH_SHORT).show()
                     }
                     13 -> AlertDialog.Builder(this)
-                        .setTitle("KuroShield v1.8.3")
+                        .setTitle("KuroShield v1.8.7")
                         .setMessage("Zero-UI fullscreen manga browser with Brave/uBlock ad blocking, Kuro Reader-style Local Comic Reader, WEBTOON App handoff, and optional encrypted Phone ↔ PC Sync.\n\n• Cloud Sync: Private GitHub Gist + AES-256-GCM (default every 10 mins, configurable; works on 4G/5G & hotspot)\n• Local formats: CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF, Image Folders & loose images\n• Tap WEBTOON items in your Library to launch the official WEBTOON app\n• Reading session: ${sessionMins}m\n• ${adBlock.ruleCount} active blocking rules • ${store.settings.totalBlockedAllTime} total blocked")
                         .setPositiveButton("OK", null)
                         .setNeutralButton("Sync Settings") { _, _ -> showSyncDialog() }
@@ -2667,16 +2800,24 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         override fun getItemCount() = items.size
         override fun onBindViewHolder(holder: VH, position: Int) {
             val c = items[position]
-            holder.title.text = c.title
-            holder.chapter.setTextColor(getColor(R.color.accent_manga))
-            holder.chapter.text = if (c.pageCount > 0) {
-                "${c.format} • Page ${c.lastPageIndex + 1}/${c.pageCount}"
+            val seriesChs = app.localComicEngine.chaptersForSeries(c)
+            if (seriesChs.size > 1 && c.seriesTitle.isNotBlank()) {
+                holder.title.text = "${c.seriesTitle} (${seriesChs.size} ch)"
+                holder.chapter.setTextColor(getColor(R.color.accent_manga))
+                holder.chapter.text = if (c.lastReadAt > 0L) "Resume: ${c.title}" else "Start: ${seriesChs.first().title}"
+                holder.meta.text = "Mapped Library • ${c.format}"
             } else {
-                "${c.format} • Ready to read"
+                holder.title.text = c.title
+                holder.chapter.setTextColor(getColor(R.color.accent_manga))
+                holder.chapter.text = if (c.pageCount > 0) {
+                    "${c.format} • Page ${c.lastPageIndex + 1}/${c.pageCount}"
+                } else {
+                    "${c.format} • Ready to read"
+                }
+                val mb = if (c.sizeBytes > 0L) String.format(Locale.US, " • %.1f MB", c.sizeBytes / (1024.0 * 1024.0)) else ""
+                val date = SimpleDateFormat("MMM d", Locale.US).format(Date(c.lastReadAt))
+                holder.meta.text = "Local$mb • $date"
             }
-            val mb = if (c.sizeBytes > 0L) String.format(Locale.US, " • %.1f MB", c.sizeBytes / (1024.0 * 1024.0)) else ""
-            val date = SimpleDateFormat("MMM d", Locale.US).format(Date(c.lastReadAt))
-            holder.meta.text = "Local$mb • $date"
             holder.fav.visibility = View.GONE
             holder.cover.setImageDrawable(null)
             holder.cover.tag = c.coverPath

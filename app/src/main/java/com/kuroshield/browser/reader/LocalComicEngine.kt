@@ -14,6 +14,7 @@ import com.github.junrar.Archive
 import com.github.junrar.exception.UnsupportedRarV5Exception
 import com.kuroshield.browser.data.ExtractedChapter
 import com.kuroshield.browser.data.LocalComic
+import com.kuroshield.browser.data.LocalLibraryRoot
 import com.kuroshield.browser.data.LocalStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,12 +52,186 @@ class LocalComicEngine(
     private var openPdfRenderer: PdfRenderer? = null
 
     private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    private val archiveExts = setOf("cbz", "zip", "cbr", "rar", "cbt", "tar", "epub", "pdf")
 
     data class OpenResult(
         val comic: LocalComic? = null,
         val chapter: ExtractedChapter? = null,
         val error: String? = null
     )
+
+    data class ScanResult(
+        val addedCount: Int = 0,
+        val totalSeries: Int = 0,
+        val totalChapters: Int = 0,
+        val error: String? = null
+    )
+
+    /**
+     * Maps an entire Manga / Manhwa root folder (YACReader / Koodo Reader style) using Android SAF.
+     * Persists read permission and recursively discovers archive & image-folder chapters grouped by series.
+     */
+    suspend fun mapLibraryFolder(treeUri: Uri): ScanResult = withContext(Dispatchers.IO) {
+        try {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+
+            val docTree = DocumentFile.fromTreeUri(context, treeUri)
+                ?: return@withContext ScanResult(error = "Could not access selected folder")
+
+            val rootUriStr = treeUri.toString()
+            val rootName = docTree.name?.ifBlank { "Library Folder" } ?: "Library Folder"
+            val existingRoot = store.localLibraryRoots.firstOrNull { it.uriString == rootUriStr }
+            if (existingRoot == null) {
+                store.localLibraryRoots.add(0, LocalLibraryRoot(uriString = rootUriStr, name = rootName))
+                store.saveLocalLibraryRoots()
+            }
+            scanSingleRoot(treeUri, rootName)
+        } catch (e: Exception) {
+            ScanResult(error = "Library scan error: ${e.message ?: "Unknown error"}")
+        }
+    }
+
+    suspend fun rescanAllLibraryFolders(): ScanResult = withContext(Dispatchers.IO) {
+        if (store.localLibraryRoots.isEmpty()) {
+            return@withContext ScanResult(error = "No library folders mapped yet")
+        }
+        var added = 0
+        for (root in store.localLibraryRoots.toList()) {
+            val res = scanSingleRoot(Uri.parse(root.uriString), root.name)
+            added += res.addedCount
+        }
+        val seriesSet = store.localComics.map { it.seriesTitle.ifBlank { it.title } }.toSet()
+        ScanResult(addedCount = added, totalSeries = seriesSet.size, totalChapters = store.localComics.size)
+    }
+
+    fun unmapLibraryFolder(rootUriString: String) {
+        store.localLibraryRoots.removeAll { it.uriString == rootUriString }
+        store.saveLocalLibraryRoots()
+        // Only unmap shelf entries from that root; never deletes user files!
+        store.localComics.removeAll { it.rootFolderUri == rootUriString }
+        store.saveLocalComics()
+    }
+
+    fun chaptersForSeries(comic: LocalComic): List<LocalComic> {
+        val key = comic.seriesTitle.trim()
+        if (key.isBlank()) return listOf(comic)
+        return store.localComics
+            .filter { it.seriesTitle.equals(key, ignoreCase = true) && it.rootFolderUri == comic.rootFolderUri }
+            .sortedWith { a, b -> NaturalOrder.compare(a.title, b.title) }
+    }
+
+    private fun scanSingleRoot(treeUri: Uri, rootName: String): ScanResult {
+        val docTree = DocumentFile.fromTreeUri(context, treeUri)
+            ?: return ScanResult(error = "Cannot access folder '$rootName' (permission expired?)")
+        val rootUriStr = treeUri.toString()
+        val existingByUri = store.localComics.associateBy { it.uriString }
+        var added = 0
+
+        fun walk(dir: DocumentFile, parentSeriesName: String, depth: Int) {
+            if (depth > 6) return
+            val children = try { dir.listFiles() } catch (_: Exception) { return }
+            if (children.isEmpty()) return
+
+            val curDirName = dir.name?.ifBlank { rootName } ?: rootName
+            val images = mutableListOf<DocumentFile>()
+            val archives = mutableListOf<DocumentFile>()
+            val subDirs = mutableListOf<DocumentFile>()
+
+            for (child in children) {
+                val nm = child.name.orEmpty()
+                if (nm.isBlank() || nm.startsWith(".") || nm.equals("__MACOSX", true)) continue
+                if (child.isDirectory) {
+                    subDirs.add(child)
+                } else if (child.isFile) {
+                    val ext = nm.substringAfterLast('.', "").lowercase(Locale.US)
+                    when {
+                        ext in imageExts -> images.add(child)
+                        ext in archiveExts -> archives.add(child)
+                    }
+                }
+            }
+
+            // 1) Archive chapters (.cbz / .zip / .cbr / .cbt / .epub / .pdf)
+            archives.sortWith { a, b -> NaturalOrder.compare(a.name.orEmpty(), b.name.orEmpty()) }
+            for (arch in archives) {
+                val uStr = arch.uri.toString()
+                val rawName = arch.name.orEmpty()
+                val chTitle = stripExtension(rawName).ifBlank { rawName }
+                val existing = existingByUri[uStr]
+                if (existing != null) {
+                    if (existing.seriesTitle.isBlank()) existing.seriesTitle = curDirName
+                    if (existing.rootFolderUri.isBlank()) existing.rootFolderUri = rootUriStr
+                } else {
+                    store.localComics.add(
+                        LocalComic(
+                            id = UUID.randomUUID().toString(),
+                            title = chTitle,
+                            uriString = uStr,
+                            format = detectFormat(rawName, arch.type),
+                            sizeBytes = arch.length().coerceAtLeast(0L),
+                            isFolder = false,
+                            seriesTitle = curDirName,
+                            rootFolderUri = rootUriStr,
+                            lastReadAt = 0L
+                        )
+                    )
+                    added++
+                }
+            }
+
+            // 2) Image-folder chapter (directory containing images directly)
+            if (images.isNotEmpty()) {
+                images.sortWith { a, b -> NaturalOrder.compare(a.name.orEmpty(), b.name.orEmpty()) }
+                val uStr = dir.uri.toString()
+                val isDirectChildOfRoot = depth == 1
+                val seriesName = if (depth == 0 || isDirectChildOfRoot) curDirName else parentSeriesName
+                val existing = existingByUri[uStr]
+                if (existing != null) {
+                    existing.imageUris.clear()
+                    images.forEach { existing.imageUris.add(it.uri.toString()) }
+                    existing.pageCount = images.size
+                    if (existing.seriesTitle.isBlank()) existing.seriesTitle = seriesName
+                    if (existing.rootFolderUri.isBlank()) existing.rootFolderUri = rootUriStr
+                } else {
+                    val id = UUID.randomUUID().toString()
+                    val cover = saveCoverFromUri(id, images.first().uri)
+                    store.localComics.add(
+                        LocalComic(
+                            id = id,
+                            title = curDirName,
+                            uriString = uStr,
+                            format = "FOLDER",
+                            pageCount = images.size,
+                            coverPath = cover,
+                            sizeBytes = images.sumOf { it.length().coerceAtLeast(0L) },
+                            isFolder = true,
+                            imageUris = images.map { it.uri.toString() }.toMutableList(),
+                            seriesTitle = seriesName,
+                            rootFolderUri = rootUriStr,
+                            lastReadAt = 0L
+                        )
+                    )
+                    added++
+                }
+            }
+
+            // 3) Recurse into subfolders
+            subDirs.sortWith { a, b -> NaturalOrder.compare(a.name.orEmpty(), b.name.orEmpty()) }
+            for (sub in subDirs) {
+                walk(sub, curDirName, depth + 1)
+            }
+        }
+
+        walk(docTree, rootName, 0)
+        store.saveLocalComics()
+        val seriesSet = store.localComics.map { it.seriesTitle.ifBlank { it.title } }.toSet()
+        return ScanResult(addedCount = added, totalSeries = seriesSet.size, totalChapters = store.localComics.size)
+    }
 
     suspend fun importAndPrepareUri(uri: Uri, persistPermission: Boolean = true): OpenResult =
         withContext(Dispatchers.IO) {
@@ -262,14 +437,21 @@ class LocalComicEngine(
             store.saveLocalComics()
             pruneCacheIfNeeded(keepComicId = comic.id)
 
+            val siblings = chaptersForSeries(comic)
+            val sibIdx = siblings.indexOfFirst { it.id == comic.id }
+            val prevId = if (sibIdx > 0) siblings[sibIdx - 1].id else null
+            val nextId = if (sibIdx in 0 until siblings.lastIndex) siblings[sibIdx + 1].id else null
+
             val chapter = ExtractedChapter(
                 sourceUrl = comic.uriString,
-                chapterTitle = "${comic.format} • ${pages.size} pages",
-                mangaTitle = comic.title,
+                chapterTitle = if (siblings.size > 1 && sibIdx >= 0) "${comic.title} (${sibIdx + 1}/${siblings.size})" else "${comic.format} • ${pages.size} pages",
+                mangaTitle = comic.seriesTitle.ifBlank { comic.title },
                 coverUrl = comic.coverPath,
                 imageUrls = pages,
                 isOffline = true,
                 localComicId = comic.id,
+                prevLocalComicId = prevId,
+                nextLocalComicId = nextId,
                 startPageIndex = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
             )
             OpenResult(comic = comic, chapter = chapter)

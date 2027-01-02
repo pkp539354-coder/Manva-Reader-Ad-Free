@@ -28,6 +28,7 @@ class LocalStore(private val context: Context) {
     private val customAllowDomainsFile = File(dir, "custom_allowed_domains.json")
     private val offlineFile = File(dir, "offline_chapters.json")
     private val localComicsFile = File(dir, "local_comics.json")
+    private val localLibraryRootsFile = File(dir, "local_library_roots.json")
 
     var settings: GlobalSettings = loadSettings()
         private set
@@ -42,6 +43,7 @@ class LocalStore(private val context: Context) {
     val customAllowedDomains: MutableSet<String> = loadStringSet(customAllowDomainsFile)
     val offlineChapters: MutableList<OfflineChapter> = loadOfflineChapters()
     val localComics: MutableList<LocalComic> = loadLocalComics()
+    val localLibraryRoots: MutableList<LocalLibraryRoot> = loadLocalLibraryRoots()
 
     var activeTabId: String?
         get() = context.getSharedPreferences("kuro_prefs", Context.MODE_PRIVATE)
@@ -749,6 +751,8 @@ class LocalStore(private val context: Context) {
                 put("sizeBytes", c.sizeBytes)
                 put("isFolder", c.isFolder)
                 put("imageUris", uris)
+                put("seriesTitle", c.seriesTitle)
+                put("rootFolderUri", c.rootFolderUri)
                 put("lastReadAt", c.lastReadAt)
                 put("addedAt", c.addedAt)
             })
@@ -780,10 +784,46 @@ class LocalStore(private val context: Context) {
                         sizeBytes = o.optLong("sizeBytes", 0L),
                         isFolder = o.optBoolean("isFolder", false),
                         imageUris = uris,
+                        seriesTitle = o.optString("seriesTitle"),
+                        rootFolderUri = o.optString("rootFolderUri"),
                         lastReadAt = o.optLong("lastReadAt", System.currentTimeMillis()),
                         addedAt = o.optLong("addedAt", System.currentTimeMillis())
                     )
                 )
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    fun saveLocalLibraryRoots() {
+        val arr = JSONArray()
+        localLibraryRoots.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("uriString", r.uriString)
+                put("name", r.name)
+                put("addedAt", r.addedAt)
+            })
+        }
+        writeAtomic(localLibraryRootsFile, arr.toString())
+    }
+
+    private fun loadLocalLibraryRoots(): MutableList<LocalLibraryRoot> {
+        val list = mutableListOf<LocalLibraryRoot>()
+        val raw = readTextOrNull(localLibraryRootsFile) ?: return list
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val u = o.optString("uriString")
+                if (u.isNotBlank()) {
+                    list.add(
+                        LocalLibraryRoot(
+                            uriString = u,
+                            name = o.optString("name", "Library Folder"),
+                            addedAt = o.optLong("addedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
             }
         } catch (_: Exception) {}
         return list

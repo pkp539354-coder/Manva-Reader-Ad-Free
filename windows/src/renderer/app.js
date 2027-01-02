@@ -1240,7 +1240,7 @@ function openReader(chapter) {
       stage.scrollTop = 0;
     }
   }
-  showToast('Fullscreen • Press Esc to show controls & Next Chapter');
+  showToast('Fullscreen • Press Esc or double right-click for controls & Next Chapter');
 }
 
 function renderReaderStage() {
@@ -1471,6 +1471,22 @@ function updateReaderLoupe(x, y) {
   }
 }
 
+let lastReaderRightClickAt = 0;
+$('readerStage').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+$('readerStage').addEventListener('mousedown', (e) => {
+  if (e.button !== 2) return;
+  const now = Date.now();
+  if (now - lastReaderRightClickAt <= 450) {
+    lastReaderRightClickAt = 0;
+    e.preventDefault();
+    if (!$('modalBackdrop').classList.contains('hidden')) { closeModal(); return; }
+    setReaderHudVisible(!readerHudVisible);
+  } else {
+    lastReaderRightClickAt = now;
+  }
+});
 $('readerStage').addEventListener('mousemove', (e) => { rdLastX = e.clientX; rdLastY = e.clientY; if (rdLoupeActive) updateReaderLoupe(e.clientX, e.clientY); });
 $('readerStage').addEventListener('wheel', (e) => {
   if (rdLoupeActive) {
