@@ -78,6 +78,8 @@ const DEFAULT_SETTINGS = {
   // Reader defaults
   readerMode: 'webtoon', // webtoon | rtl | ltr | spread
   readerBg: '#000000',
+  readerFit: 'fitWidth', // fitWidth | original | fitHeight | wide
+  readerGap: 0, // px gap between webtoon panels (0 = seamless)
   // Lifetime counters
   totalAdsBlocked: 0,
   totalTrackersBlocked: 0,

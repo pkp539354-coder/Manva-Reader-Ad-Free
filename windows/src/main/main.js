@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { LocalStore, HOME_URL } = require('./store');
 const { AdBlockEngine } = require('./adblock');
 const { GistSyncEngine } = require('./syncEngine');
-const { openLocalArchive, openLocalFolder, openLocalChapter } = require('./comicArchive');
+const { openLocalArchive, openLocalFolder, openLocalChapter, preExtractArchive } = require('./comicArchive');
 const { scanLocalLibrary } = require('./localLibrary');
 
 // Safe GPU / sandbox flags for Windows 10/11 portable & unsigned builds
@@ -732,7 +732,7 @@ function setupIpc() {
     });
     if (res.canceled || !res.filePaths.length) return { ok: false };
     try {
-      const chapter = openLocalArchive(res.filePaths[0]);
+      const chapter = await openLocalArchive(res.filePaths[0]);
       overlayActive = true;
       layoutActiveView();
       sendUI('reader:open', chapter);
@@ -763,7 +763,7 @@ function setupIpc() {
     return scanned;
   };
 
-  const openMappedChapter = (seriesKey, chapterPath) => {
+  const openMappedChapter = async (seriesKey, chapterPath) => {
     const s = (store.localLibrary.series || []).find(x => x.key === seriesKey);
     if (!s || !Array.isArray(s.chapters) || !s.chapters.length) {
       throw new Error('Series not found in Local Library. Try clicking Rescan.');
@@ -776,7 +776,7 @@ function setupIpc() {
     const prog = store.localLibrary.progress?.[seriesKey];
     const initialPageIndex = (prog && prog.lastChapterPath === ch.path) ? (prog.lastPageIndex || 0) : 0;
 
-    const payload = openLocalChapter(ch.path, ch.kind, {
+    const payload = await openLocalChapter(ch.path, ch.kind, {
       seriesKey: s.key,
       seriesTitle: s.title,
       chapterTitle: `${ch.title}  (${idx + 1} / ${s.chapters.length})`,
@@ -804,6 +804,11 @@ function setupIpc() {
     layoutActiveView();
     sendUI('reader:open', payload);
     scheduleEmitState(true);
+
+    // Pre-extract next archive chapter quietly in background for instant Next Chapter!
+    if (next && next.kind === 'archive') {
+      setTimeout(() => preExtractArchive(next.path), 450);
+    }
     return { ok: true };
   };
 
@@ -836,23 +841,23 @@ function setupIpc() {
     return { ok: true, scanned };
   });
 
-  ipcMain.handle('localLib:openChapter', (_e, { seriesKey, chapterPath }) => {
+  ipcMain.handle('localLib:openChapter', async (_e, { seriesKey, chapterPath }) => {
     try {
-      return openMappedChapter(seriesKey, chapterPath);
+      return await openMappedChapter(seriesKey, chapterPath);
     } catch (e) {
       sendUI('toast', e.message);
       return { ok: false, error: e.message };
     }
   });
 
-  ipcMain.handle('localLib:openSeriesDefault', (_e, seriesKey) => {
+  ipcMain.handle('localLib:openSeriesDefault', async (_e, seriesKey) => {
     try {
       const s = (store.localLibrary.series || []).find(x => x.key === seriesKey);
       if (!s || !s.chapters?.length) throw new Error('Series not found. Try clicking Rescan.');
       const prog = store.localLibrary.progress?.[seriesKey];
       const match = prog?.lastChapterPath && s.chapters.find(c => c.path === prog.lastChapterPath);
       const target = match || s.chapters[0];
-      return openMappedChapter(seriesKey, target.path);
+      return await openMappedChapter(seriesKey, target.path);
     } catch (e) {
       sendUI('toast', e.message);
       return { ok: false, error: e.message };

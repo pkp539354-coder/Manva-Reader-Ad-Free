@@ -1,7 +1,7 @@
 {
   "name": "kuroshield-windows",
   "productName": "KuroShield",
-  "version": "1.8.5",
+  "version": "1.8.6",
   "description": "Manva Reader Ad-Free for Windows — Tabbed uBlock/EasyList ad-blocking browser with YACReader features and encrypted Android↔PC live tab sync.",
   "main": "src/main/main.js",
   "author": "KuroShield",

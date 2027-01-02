@@ -1059,21 +1059,124 @@ function openShortcutsPanel() {
   });
 }
 
-// ---- Native YACReader-Style Reader Overlay (Web Chapters + Local CBZ/ZIP/Folder) ----
+// ---- Native YACReader-Style Reader Overlay (True Fullscreen + Lossless + Virtualized) ----
 let readerZoom = 1.0;
+let readerHudVisible = false;
+let rdAutoScrollActive = false;
+let rdAutoRaf = null;
+let rdAutoLastTs = 0;
+let rdAutoAccum = 0;
+let rdScrollSaveTimer = null;
+let rdScrollRafPending = false;
+let rdWasFullscreenBeforeOpen = false;
+
+function setReaderHudVisible(visible) {
+  readerHudVisible = !!visible;
+  $('readerOverlay').classList.toggle('hud-hidden', !readerHudVisible);
+}
+
+function stopReaderAutoScroll() {
+  rdAutoScrollActive = false;
+  if (rdAutoRaf) { cancelAnimationFrame(rdAutoRaf); rdAutoRaf = null; }
+  rdAutoLastTs = 0;
+  rdAutoAccum = 0;
+  $('rdAutoScroll')?.classList.remove('active');
+}
+
+function startReaderAutoScroll() {
+  if ($('readerOverlay').classList.contains('hidden')) return;
+  if ($('rdMode').value !== 'webtoon') {
+    showToast('Auto-scroll works in Webtoon (Vertical) mode');
+    return;
+  }
+  stopReaderAutoScroll();
+  rdAutoScrollActive = true;
+  $('rdAutoScroll')?.classList.add('active');
+  const stage = $('readerStage');
+  const tick = (ts) => {
+    if (!rdAutoScrollActive || $('readerOverlay').classList.contains('hidden')) {
+      stopReaderAutoScroll();
+      return;
+    }
+    if (!rdAutoLastTs) rdAutoLastTs = ts;
+    const dt = Math.min(64, ts - rdAutoLastTs) / 1000;
+    rdAutoLastTs = ts;
+    const spd = Math.max(0.4, Number(state?.settings?.autoScrollSpeed) || 1.5);
+    rdAutoAccum += spd * 115 * dt;
+    const whole = Math.trunc(rdAutoAccum);
+    if (whole > 0) {
+      rdAutoAccum -= whole;
+      stage.scrollTop += whole;
+      if (stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 2) {
+        stopReaderAutoScroll();
+        return;
+      }
+    }
+    rdAutoRaf = requestAnimationFrame(tick);
+  };
+  rdAutoRaf = requestAnimationFrame(tick);
+}
+
+function toggleReaderAutoScroll() {
+  if (rdAutoScrollActive) {
+    stopReaderAutoScroll();
+    showToast('Auto-scroll paused');
+  } else {
+    startReaderAutoScroll();
+    showToast(`Auto-scroll ON (${Number(state?.settings?.autoScrollSpeed || 1.5).toFixed(1)}×)`);
+  }
+}
+
+function preloadNearbyPages(urls, centerIdx) {
+  for (let off = 1; off <= 3; off++) {
+    const u = urls[centerIdx + off];
+    if (u) {
+      const im = new Image();
+      im.decoding = 'async';
+      im.src = u;
+    }
+  }
+}
+
+function applyReaderFitAndBg() {
+  const stage = $('readerStage');
+  const fit = state?.settings?.readerFit || 'fitWidth';
+  const bg = state?.settings?.readerBg || '#000000';
+  const gap = Math.max(0, Number(state?.settings?.readerGap) || 0);
+  stage.classList.remove('fit-fitWidth', 'fit-original', 'fit-wide', 'fit-fitHeight');
+  stage.classList.add(`fit-${fit}`);
+  stage.style.background = bg;
+  $('readerOverlay').style.background = bg;
+  stage.style.gap = stage.classList.contains('webtoon') ? `${gap}px` : '';
+  if ($('rdFit')) $('rdFit').value = fit;
+  if ($('rdBg')) $('rdBg').value = bg;
+  if ($('rdGap')) $('rdGap').classList.toggle('active', gap > 0);
+}
 
 function applyReaderZoom() {
   const stage = $('readerStage');
   const imgs = stage.querySelectorAll('img');
+  if (readerZoom === 1.0) {
+    imgs.forEach(img => {
+      img.style.width = '';
+      img.style.maxWidth = '';
+      img.style.transform = '';
+      img.style.transformOrigin = '';
+    });
+    return;
+  }
   if (stage.classList.contains('webtoon')) {
-    const w = Math.round(920 * readerZoom);
+    const fit = state?.settings?.readerFit || 'fitWidth';
+    const base = fit === 'wide' ? 1150 : 960;
+    const w = Math.round(base * readerZoom);
     imgs.forEach(img => {
       img.style.width = `${w}px`;
-      img.style.maxWidth = readerZoom > 1 ? 'none' : '100%';
+      img.style.maxWidth = 'none';
+      img.style.transform = '';
     });
   } else {
     imgs.forEach(img => {
-      img.style.transform = readerZoom === 1 ? '' : `scale(${readerZoom})`;
+      img.style.transform = `scale(${readerZoom})`;
       img.style.transformOrigin = 'center center';
     });
   }
@@ -1088,7 +1191,8 @@ function applyReaderFilterCss() {
   if (s.imgSaturation !== 100) parts.push(`saturate(${s.imgSaturation}%)`);
   if (s.imgSepia > 0) parts.push(`sepia(${s.imgSepia}%)`);
   if (s.imgInvert) parts.push('invert(0.92) hue-rotate(180deg)');
-  $('readerStage').style.filter = parts.join(' ') || 'none';
+  // Leave filter empty when at defaults so Chromium avoids offscreen layer blur/RAM cost
+  $('readerStage').style.filter = parts.length ? parts.join(' ') : '';
 }
 
 function saveLocalReaderProgress() {
@@ -1103,6 +1207,9 @@ function saveLocalReaderProgress() {
 }
 
 function openReader(chapter) {
+  const wasHidden = $('readerOverlay').classList.contains('hidden');
+  if (wasHidden) rdWasFullscreenBeforeOpen = !!state?.isFullscreen;
+  stopReaderAutoScroll();
   readerChapter = chapter;
   const maxIdx = Math.max(0, (chapter.imageUrls?.length || 1) - 1);
   readerPageIdx = Math.max(0, Math.min(maxIdx, Number(chapter.initialPageIndex) || 0));
@@ -1117,12 +1224,23 @@ function openReader(chapter) {
   $('rdChapters').classList.toggle('hidden', !chapter.seriesKey);
   $('rdSlider').max = maxIdx;
   $('readerOverlay').classList.remove('hidden');
+
+  // Always launch into pure distraction-free fullscreen; press Esc to reveal controls & Next button!
+  setReaderHudVisible(false);
+  window.kuroUI.toggleFullscreen(true);
+
   applyReaderFilterCss();
   renderReaderStage();
   const stage = $('readerStage');
   if ($('rdMode').value === 'webtoon') {
-    stage.scrollTop = 0;
+    if (readerPageIdx > 0) {
+      const target = stage.querySelectorAll('img')[readerPageIdx];
+      if (target) setTimeout(() => { try { target.scrollIntoView({ behavior: 'auto', block: 'start' }); } catch {} }, 60);
+    } else {
+      stage.scrollTop = 0;
+    }
   }
+  showToast('Fullscreen • Press Esc to show controls & Next Chapter');
 }
 
 function renderReaderStage() {
@@ -1134,8 +1252,12 @@ function renderReaderStage() {
   stage.className = '';
   if (mode === 'webtoon') {
     stage.classList.add('webtoon');
-    urls.forEach(u => {
+    urls.forEach((u, idx) => {
       const img = document.createElement('img');
+      img.decoding = 'async';
+      img.loading = idx < 6 ? 'eager' : 'lazy';
+      if (idx < 3) img.fetchPriority = 'high';
+      img.dataset.idx = String(idx);
       img.src = u;
       stage.appendChild(img);
     });
@@ -1169,16 +1291,27 @@ function renderReaderStage() {
     }
   } else if (mode === 'spread') {
     stage.classList.add('spread');
-    const a = document.createElement('img'); a.src = urls[readerPageIdx] || '';
-    const b = document.createElement('img'); b.src = urls[readerPageIdx + 1] || '';
-    stage.appendChild(a);
-    if (urls[readerPageIdx + 1]) stage.appendChild(b);
+    const a = document.createElement('img'); a.decoding = 'async'; a.src = urls[readerPageIdx] || '';
+    const b = document.createElement('img'); b.decoding = 'async'; b.src = urls[readerPageIdx + 1] || '';
+    // Standard manga double-page spread order: RTL puts higher page on the left
+    if (state?.settings?.readerMode === 'rtl' && urls[readerPageIdx + 1]) {
+      stage.appendChild(b);
+      stage.appendChild(a);
+    } else {
+      stage.appendChild(a);
+      if (urls[readerPageIdx + 1]) stage.appendChild(b);
+    }
+    preloadNearbyPages(urls, readerPageIdx + 1);
   } else {
     stage.classList.add('single');
     const img = document.createElement('img');
+    img.decoding = 'async';
+    img.fetchPriority = 'high';
     img.src = urls[readerPageIdx] || '';
     stage.appendChild(img);
+    preloadNearbyPages(urls, readerPageIdx);
   }
+  applyReaderFitAndBg();
   applyReaderZoom();
   $('rdSlider').value = readerPageIdx;
   $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${urls.length}`;
@@ -1190,37 +1323,108 @@ function rdStep(delta) {
   const step = mode === 'spread' ? 2 : 1;
   readerPageIdx = Math.max(0, Math.min(readerChapter.imageUrls.length - 1, readerPageIdx + delta * step));
   saveLocalReaderProgress();
-  renderReaderStage();
+  if (mode === 'webtoon') {
+    const target = $('readerStage').querySelectorAll('img')[readerPageIdx];
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('rdSlider').value = readerPageIdx;
+    $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${readerChapter.imageUrls.length}`;
+  } else {
+    renderReaderStage();
+  }
 }
 
-$('rdClose').onclick = () => {
+// Smooth rAF-throttled page tracker for Webtoon vertical scrolling
+$('readerStage').addEventListener('scroll', () => {
+  if (!readerChapter || $('rdMode').value !== 'webtoon' || rdScrollRafPending) return;
+  rdScrollRafPending = true;
+  requestAnimationFrame(() => {
+    rdScrollRafPending = false;
+    const stage = $('readerStage');
+    const imgs = stage.querySelectorAll('img');
+    if (!imgs.length) return;
+    const mid = stage.scrollTop + stage.clientHeight * 0.35;
+    let found = readerPageIdx;
+    for (let i = 0; i < imgs.length; i++) {
+      const top = imgs[i].offsetTop;
+      const bottom = top + (imgs[i].offsetHeight || 1400);
+      if (bottom >= mid) { found = i; break; }
+    }
+    if (found !== readerPageIdx) {
+      readerPageIdx = found;
+      $('rdSlider').value = readerPageIdx;
+      $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${readerChapter.imageUrls.length}`;
+      clearTimeout(rdScrollSaveTimer);
+      rdScrollSaveTimer = setTimeout(saveLocalReaderProgress, 650);
+    }
+  });
+}, { passive: true });
+
+function exitReader(goHome = false) {
+  stopReaderAutoScroll();
   saveLocalReaderProgress();
   $('readerOverlay').classList.add('hidden');
+  setReaderHudVisible(false);
   rdLoupeActive = false;
   $('rdLoupeEl').classList.add('hidden');
+  if (!rdWasFullscreenBeforeOpen) {
+    window.kuroUI.toggleFullscreen(false);
+  }
   window.kuroUI.setOverlayActive(false);
-};
-$('rdHome').onclick = () => {
-  saveLocalReaderProgress();
-  $('readerOverlay').classList.add('hidden');
-  rdLoupeActive = false;
-  $('rdLoupeEl').classList.add('hidden');
-  window.kuroUI.setOverlayActive(false);
-  window.kuroUI.navigate(HOME_URL);
-};
+  if (goHome) window.kuroUI.navigate(HOME_URL);
+}
+
+$('rdClose').onclick = () => exitReader(false);
+$('rdHome').onclick = () => exitReader(true);
 $('rdChapters').onclick = () => {
   if (readerChapter?.seriesKey) openSeriesChapterPicker(readerChapter.seriesKey);
 };
-$('rdMode').onchange = (e) => { window.kuroUI.updateSettings({ readerMode: e.target.value }); renderReaderStage(); };
+$('rdMode').onchange = (e) => {
+  stopReaderAutoScroll();
+  window.kuroUI.updateSettings({ readerMode: e.target.value });
+  renderReaderStage();
+};
+$('rdFit').onchange = (e) => {
+  const fit = e.target.value;
+  if (state?.settings) state.settings.readerFit = fit;
+  readerZoom = 1.0;
+  window.kuroUI.updateSettings({ readerFit: fit });
+  applyReaderFitAndBg();
+  applyReaderZoom();
+  showToast(`Fit: ${e.target.options[e.target.selectedIndex].text}`);
+};
+$('rdBg').onchange = (e) => {
+  const bg = e.target.value;
+  if (state?.settings) state.settings.readerBg = bg;
+  window.kuroUI.updateSettings({ readerBg: bg });
+  applyReaderFitAndBg();
+};
+$('rdGap').onclick = () => {
+  const next = (Number(state?.settings?.readerGap) || 0) > 0 ? 0 : 12;
+  if (state?.settings) state.settings.readerGap = next;
+  window.kuroUI.updateSettings({ readerGap: next });
+  applyReaderFitAndBg();
+  showToast(next > 0 ? 'Panel gap: 12px' : 'Seamless Webtoon: 0px gap');
+};
+$('rdAutoScroll').onclick = toggleReaderAutoScroll;
 $('rdPrevPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? 1 : -1);
 $('rdNextPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? -1 : 1);
-$('rdSlider').oninput = (e) => { readerPageIdx = parseInt(e.target.value, 10); saveLocalReaderProgress(); renderReaderStage(); };
+$('rdSlider').oninput = (e) => {
+  readerPageIdx = parseInt(e.target.value, 10);
+  saveLocalReaderProgress();
+  if ($('rdMode').value === 'webtoon') {
+    const target = $('readerStage').querySelectorAll('img')[readerPageIdx];
+    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    $('rdPageInfo').textContent = `${readerPageIdx + 1} / ${readerChapter?.imageUrls?.length || 1}`;
+  } else {
+    renderReaderStage();
+  }
+};
 $('rdPrevCh').onclick = () => {
   if (readerChapter?.prevChapter) {
     saveLocalReaderProgress();
     window.kuroUI.localLibOpenChapter(readerChapter.prevChapter.seriesKey, readerChapter.prevChapter.path);
   } else if (readerChapter?.prevChapterUrl) {
-    $('rdClose').click();
+    exitReader(false);
     window.kuroUI.navigate(readerChapter.prevChapterUrl);
   }
 };
@@ -1229,7 +1433,7 @@ $('rdNextCh').onclick = () => {
     saveLocalReaderProgress();
     window.kuroUI.localLibOpenChapter(readerChapter.nextChapter.seriesKey, readerChapter.nextChapter.path);
   } else if (readerChapter?.nextChapterUrl) {
-    $('rdClose').click();
+    exitReader(false);
     window.kuroUI.navigate(readerChapter.nextChapterUrl);
   }
 };
@@ -1361,12 +1565,28 @@ window.addEventListener('keydown', (e) => {
     if (matchesCombo(e, sc.zoomReset)) { e.preventDefault(); readerZoom = 1.0; applyReaderZoom(); showToast('Reader Zoom: 100%'); return; }
     if (e.key === 'Escape') {
       if (!$('modalBackdrop').classList.contains('hidden')) { closeModal(); return; }
-      $('rdClose').click();
+      if (rdLoupeActive) { rdLoupeActive = false; $('rdLoupeEl').classList.add('hidden'); return; }
+      setReaderHudVisible(!readerHudVisible);
       return;
     }
     if (typing && !hasMod) return;
     if (matchesCombo(e, sc.nextChapter)) { e.preventDefault(); $('rdNextCh').click(); return; }
     if (matchesCombo(e, sc.prevChapter)) { e.preventDefault(); $('rdPrevCh').click(); return; }
+    if (matchesCombo(e, sc.autoScroll)) { e.preventDefault(); toggleReaderAutoScroll(); return; }
+    if (matchesCombo(e, sc.adjustments)) { e.preventDefault(); openAdjustmentsPanel(); return; }
+    if (matchesCombo(e, sc.loupeToggle)) { e.preventDefault(); $('rdLoupe').click(); return; }
+    const stage = $('readerStage');
+    const isWebtoon = $('rdMode').value === 'webtoon';
+    if (isWebtoon && (matchesCombo(e, sc.scrollDown) || e.key === 'ArrowDown' || (e.key === ' ' && !e.shiftKey))) {
+      e.preventDefault();
+      stage.scrollBy({ top: Math.round(stage.clientHeight * 0.78), behavior: 'smooth' });
+      return;
+    }
+    if (isWebtoon && (matchesCombo(e, sc.scrollUp) || e.key === 'ArrowUp' || (e.key === ' ' && e.shiftKey))) {
+      e.preventDefault();
+      stage.scrollBy({ top: -Math.round(stage.clientHeight * 0.78), behavior: 'smooth' });
+      return;
+    }
     if (e.key === 'ArrowRight' || e.key === 'd') rdStep($('rdMode').value === 'rtl' ? -1 : 1);
     if (e.key === 'ArrowLeft' || e.key === 'a') rdStep($('rdMode').value === 'rtl' ? 1 : -1);
     return;
