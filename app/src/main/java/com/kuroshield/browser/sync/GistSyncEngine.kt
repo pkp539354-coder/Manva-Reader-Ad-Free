@@ -201,7 +201,12 @@ class GistSyncEngine(
         val grouped = linkedMapOf<String, MutableList<LocalComic>>()
         for (c in store.localComics.toList()) {
             val sTitle = c.seriesTitle.ifBlank { c.title }.trim()
-            val nk = normLibKey(sTitle)
+            val effectiveSeries = if (isGenericFolderName(sTitle)) {
+                seriesBaseName(c.title).ifBlank { sTitle }
+            } else {
+                sTitle
+            }
+            val nk = normLibKey(effectiveSeries)
             if (nk.isBlank()) continue
             grouped.getOrPut(nk) { mutableListOf() }.add(c)
         }
@@ -209,7 +214,12 @@ class GistSyncEngine(
         for ((nk, group) in grouped.entries.take(300)) {
             val sorted = group.sortedWith { a, b -> LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
             val rep = sorted.first()
-            val sTitle = rep.seriesTitle.ifBlank { rep.title }
+            val rawSeries = rep.seriesTitle.ifBlank { rep.title }
+            val sTitle = if (isGenericFolderName(rawSeries)) {
+                seriesBaseName(rep.title).replaceFirstChar { it.titlecase(Locale.US) }.ifBlank { rawSeries }
+            } else {
+                rawSeries
+            }
             val latest = sorted.maxByOrNull { it.lastReadAt }
             val chArr = JSONArray()
             sorted.take(500).forEach { ch ->
@@ -222,6 +232,7 @@ class GistSyncEngine(
             }
             seriesArr.put(JSONObject().apply {
                 put("normKey", nk)
+                put("seriesBase", seriesBaseName(sTitle))
                 put("title", sTitle)
                 put("chapterCount", sorted.size)
                 put("chapters", chArr)
@@ -241,102 +252,236 @@ class GistSyncEngine(
         }
     }
 
+    private fun comicMatchesSeriesCandidate(c: LocalComic, candidates: Set<String>): Boolean {
+        if (candidates.isEmpty()) return false
+        val localCandidates = buildLocalSeriesCandidates(c)
+        for (rc in candidates) {
+            if (rc.isBlank()) continue
+            for (lc in localCandidates) {
+                if (lc.isBlank()) continue
+                if (lc == rc) return true
+                if (tokenSimilarity(lc, rc) >= 0.72) return true
+            }
+        }
+        return false
+    }
+
+    private fun buildLocalSeriesCandidates(c: LocalComic): Set<String> {
+        val out = linkedSetOf<String>()
+        val st = normLibKey(c.seriesTitle)
+        if (st.isNotBlank() && !isGenericFolderName(st)) {
+            out.add(st)
+            val sb = seriesBaseName(c.seriesTitle)
+            if (sb.isNotBlank() && !isGenericFolderName(sb)) out.add(sb)
+        }
+        val tb = seriesBaseName(c.title)
+        if (tb.length >= 3 && !isGenericFolderName(tb)) out.add(tb)
+        val tn = normLibKey(c.title)
+        if (tn.length >= 3 && !isGenericFolderName(tn)) out.add(tn)
+        return out
+    }
+
     fun reconcileRemoteLocalSeries() {
-        val localKeys = store.localComics.map { normLibKey(it.seriesTitle.ifBlank { it.title }) }.toSet()
-        val removed = store.remoteLocalSeries.removeAll { it.normKey in localKeys }
+        val removed = store.remoteLocalSeries.removeAll { rs ->
+            val candidates = linkedSetOf<String>()
+            val rnk = rs.normKey.ifBlank { normLibKey(rs.title) }
+            if (rnk.isNotBlank() && !isGenericFolderName(rnk)) candidates.add(rnk)
+            val rb = seriesBaseName(rs.title)
+            if (rb.isNotBlank() && !isGenericFolderName(rb)) candidates.add(rb)
+            val cb = seriesBaseName(rs.lastChapterTitle)
+            if (cb.length >= 3 && !isGenericFolderName(cb)) candidates.add(cb)
+            store.localComics.any { comicMatchesSeriesCandidate(it, candidates) }
+        }
         if (removed) store.saveRemoteLocalSeries()
     }
 
-    private fun findMatchingLocalChapter(chapters: List<LocalComic>, lastNorm: String, lastTitle: String): LocalComic? {
+    private fun stripSeriesPrefix(title: String, seriesCandidates: Set<String>): String {
+        var t = normLibKey(title)
+        for (sc in seriesCandidates.sortedByDescending { it.length }) {
+            if (sc.length >= 3 && t.startsWith("$sc ")) {
+                t = t.removePrefix("$sc ").trim()
+                break
+            }
+        }
+        return t
+    }
+
+    private fun findMatchingLocalChapter(
+        chapters: List<LocalComic>,
+        lastNorm: String,
+        lastTitle: String,
+        seriesCandidates: Set<String> = emptySet()
+    ): LocalComic? {
         if (chapters.isEmpty()) return null
         val needle = lastNorm.ifBlank { normLibKey(lastTitle) }
+        // A) Exact normalized chapter title
         if (needle.isNotBlank()) {
             chapters.firstOrNull { normLibKey(it.title) == needle }?.let { return it }
         }
-        val num = extractChapterNum(lastTitle.ifBlank { lastNorm })
+        // B) Remainder after stripping series name prefix (e.g. "Solo Leveling - Ch 012" vs "Ch 12")
+        val remoteRem = stripSeriesPrefix(lastTitle.ifBlank { lastNorm }, seriesCandidates)
+        if (remoteRem.isNotBlank()) {
+            chapters.firstOrNull { stripSeriesPrefix(it.title, seriesCandidates) == remoteRem }?.let { return it }
+        }
+        // C) Smart chapter number match inside candidate chapters
+        val num = extractChapterNum(remoteRem.ifBlank { lastTitle.ifBlank { lastNorm } })
         if (num.isNotBlank()) {
-            val matches = chapters.filter { extractChapterNum(it.title) == num }
+            val matches = chapters.filter {
+                val localRem = stripSeriesPrefix(it.title, seriesCandidates)
+                extractChapterNum(localRem.ifBlank { it.title }) == num
+            }
             if (matches.size == 1) return matches.first()
+            if (matches.size > 1) {
+                // Disambiguate using highest title token similarity
+                return matches.maxByOrNull { tokenSimilarity(normLibKey(it.title), needle) }
+            }
         }
         return null
     }
 
-    private fun applyRemoteLocalLibrary(remote: JSONObject): Pair<Int, Int> {
-        val arr = remote.optJSONArray("series") ?: return 0 to 0
-        val localGrouped = linkedMapOf<String, MutableList<LocalComic>>()
-        for (c in store.localComics) {
-            val nk = normLibKey(c.seriesTitle.ifBlank { c.title })
-            if (nk.isNotBlank()) localGrouped.getOrPut(nk) { mutableListOf() }.add(c)
+    private fun findMatchingGlobalChapter(
+        allComics: List<LocalComic>,
+        seriesCandidates: Set<String>,
+        lastNorm: String,
+        lastTitle: String
+    ): LocalComic? {
+        if (allComics.isEmpty()) return null
+        val needle = lastNorm.ifBlank { normLibKey(lastTitle) }
+        // 1) Exact normalized full filename/title anywhere on the phone (only when distinctive enough)
+        if (needle.length >= 6 && !isGenericChapterLabel(needle)) {
+            val exactAll = allComics.filter { normLibKey(it.title) == needle }
+            if (exactAll.size == 1) return exactAll.first()
         }
+        // 2) Filter all comics whose name/parent folder matches ANY series candidate, then match chapter
+        val matchingSeriesComics = allComics.filter { comicMatchesSeriesCandidate(it, seriesCandidates) }
+        if (matchingSeriesComics.isNotEmpty()) {
+            findMatchingLocalChapter(matchingSeriesComics, lastNorm, lastTitle, seriesCandidates)?.let { return it }
+        }
+        // 3) Strong chapter-title similarity across all comics with matching chapter number
+        val targetNum = extractChapterNum(lastTitle)
+        if (targetNum.isNotBlank() && needle.length >= 6) {
+            val numScored = allComics
+                .filter { extractChapterNum(it.title) == targetNum }
+                .map { it to tokenSimilarity(seriesBaseName(it.title), seriesBaseName(lastTitle)) }
+                .filter { it.second >= 0.72 }
+                .sortedByDescending { it.second }
+            if (numScored.isNotEmpty()) return numScored.first().first
+        }
+        return null
+    }
+
+    private fun applyRemoteLocalLibrary(remote: JSONObject): Triple<Int, Int, LocalComic?> {
+        val arr = remote.optJSONArray("series") ?: return Triple(0, 0, null)
+        val allLocal = store.localComics.toList()
 
         val cloudMap = linkedMapOf<String, RemoteLocalSeries>()
         for (existing in store.remoteLocalSeries) {
-            if (existing.normKey.isNotBlank() && existing.normKey !in localGrouped) {
+            if (existing.normKey.isNotBlank()) {
                 cloudMap[existing.normKey] = existing
             }
         }
 
         var updatedLocal = 0
         var localChanged = false
+        var bestSyncedComic: LocalComic? = null
         val fromDev = remote.optString("deviceName", "Other device")
 
         for (i in 0 until arr.length()) {
             val rs = arr.optJSONObject(i) ?: continue
-            val title = rs.optString("title")
-            if (title.isBlank()) continue
-            val nk = rs.optString("normKey").ifBlank { normLibKey(title) }
-            if (nk.isBlank()) continue
-            val remoteReadAt = rs.optLong("lastReadAt", 0L)
+            val rawTitle = rs.optString("title")
+            if (rawTitle.isBlank()) continue
             val lastChTitle = rs.optString("lastChapterTitle")
             val lastChNorm = rs.optString("lastChapterNorm")
+            val remoteBase = rs.optString("seriesBase")
+            val remoteReadAt = rs.optLong("lastReadAt", 0L)
             val remotePage = rs.optInt("lastPageIndex", 0).coerceAtLeast(0)
             val remoteTotal = rs.optInt("totalPages", 0).coerceAtLeast(0)
 
-            val localChs = localGrouped[nk]
-            if (localChs != null) {
-                cloudMap.remove(nk)
-                val curLatest = localChs.maxOfOrNull { it.lastReadAt } ?: 0L
-                if (lastChTitle.isNotBlank() && remoteReadAt > curLatest) {
-                    val matched = findMatchingLocalChapter(localChs, lastChNorm, lastChTitle)
-                    if (matched != null) {
+            // Build all name-based candidates (works even with completely different nested folder structures!)
+            val candidates = linkedSetOf<String>()
+            val rnk = rs.optString("normKey").ifBlank { normLibKey(rawTitle) }
+            if (rnk.isNotBlank() && !isGenericFolderName(rnk)) candidates.add(rnk)
+            if (remoteBase.isNotBlank() && !isGenericFolderName(remoteBase)) candidates.add(normLibKey(remoteBase))
+            val tb = seriesBaseName(rawTitle)
+            if (tb.length >= 2 && !isGenericFolderName(tb)) candidates.add(tb)
+            val cb = seriesBaseName(lastChTitle)
+            if (cb.length >= 3 && !isGenericFolderName(cb)) candidates.add(cb)
+            // Also derive common series prefix from remote chapter list if folder name was generic (e.g. "Season 1")
+            if (candidates.isEmpty()) {
+                rs.optJSONArray("chapters")?.let { chArr ->
+                    for (j in 0 until minOf(chArr.length(), 5)) {
+                        val ct = chArr.optJSONObject(j)?.optString("title").orEmpty()
+                        val b = seriesBaseName(ct)
+                        if (b.length >= 3 && !isGenericFolderName(b)) candidates.add(b)
+                    }
+                }
+            }
+
+            val displayTitle = if (isGenericFolderName(rawTitle) && cb.length >= 3) {
+                cb.replaceFirstChar { it.titlecase(Locale.US) }
+            } else {
+                rawTitle
+            }
+            val canonicalKey = if (isGenericFolderName(rnk) && cb.length >= 3) cb else rnk.ifBlank { normLibKey(displayTitle) }
+
+            val localMatches = allLocal.filter { comicMatchesSeriesCandidate(it, candidates) }
+            if (localMatches.isNotEmpty() || lastChTitle.isNotBlank()) {
+                val matched = findMatchingLocalChapter(localMatches, lastChNorm, lastChTitle, candidates)
+                    ?: if (lastChTitle.isNotBlank()) findMatchingGlobalChapter(allLocal, candidates, lastChNorm, lastChTitle) else null
+
+                if (matched != null) {
+                    cloudMap.remove(canonicalKey)
+                    cloudMap.remove(rnk)
+                    val curLatest = localMatches.maxOfOrNull { it.lastReadAt } ?: matched.lastReadAt
+                    if (remoteReadAt > curLatest || (matched.lastReadAt == 0L && remoteReadAt > 0L)) {
                         matched.lastPageIndex = remotePage
                         if (remoteTotal > 0 && matched.pageCount <= 0) matched.pageCount = remoteTotal
                         matched.lastReadAt = remoteReadAt
                         updatedLocal++
                         localChanged = true
                     }
-                }
-            } else {
-                val chList = mutableListOf<RemoteLocalChapter>()
-                rs.optJSONArray("chapters")?.let { chArr ->
-                    for (j in 0 until chArr.length()) {
-                        val co = chArr.optJSONObject(j) ?: continue
-                        val ct = co.optString("title")
-                        if (ct.isBlank()) continue
-                        chList.add(
-                            RemoteLocalChapter(
-                                normTitle = co.optString("normTitle"),
-                                title = ct,
-                                kind = co.optString("kind", "archive"),
-                                pageCount = co.optInt("pageCount", 0)
-                            )
-                        )
+                    if (bestSyncedComic == null || matched.lastReadAt > bestSyncedComic.lastReadAt) {
+                        bestSyncedComic = matched
                     }
+                    continue
+                } else if (localMatches.isNotEmpty()) {
+                    // Series folder exists locally on phone, just this specific chapter file isn't copied yet
+                    cloudMap.remove(canonicalKey)
+                    cloudMap.remove(rnk)
+                    continue
                 }
-                val prev = cloudMap[nk]
-                if (prev == null || remoteReadAt >= prev.lastReadAt) {
-                    cloudMap[nk] = RemoteLocalSeries(
-                        normKey = nk,
-                        title = title,
-                        chapterCount = rs.optInt("chapterCount", chList.size),
-                        chapters = chList,
-                        lastChapterTitle = lastChTitle,
-                        lastPageIndex = remotePage,
-                        totalPages = remoteTotal,
-                        lastReadAt = remoteReadAt,
-                        fromDevice = fromDev
+            }
+
+            // No local match at all -> store in remoteLocalSeries so user sees Cloud Only card & instructions
+            val chList = mutableListOf<RemoteLocalChapter>()
+            rs.optJSONArray("chapters")?.let { chArr ->
+                for (j in 0 until chArr.length()) {
+                    val co = chArr.optJSONObject(j) ?: continue
+                    val ct = co.optString("title")
+                    if (ct.isBlank()) continue
+                    chList.add(
+                        RemoteLocalChapter(
+                            normTitle = co.optString("normTitle"),
+                            title = ct,
+                            kind = co.optString("kind", "archive"),
+                            pageCount = co.optInt("pageCount", 0)
+                        )
                     )
                 }
+            }
+            val prev = cloudMap[canonicalKey]
+            if (prev == null || remoteReadAt >= prev.lastReadAt) {
+                cloudMap[canonicalKey] = RemoteLocalSeries(
+                    normKey = canonicalKey,
+                    title = displayTitle,
+                    chapterCount = rs.optInt("chapterCount", chList.size),
+                    chapters = chList,
+                    lastChapterTitle = lastChTitle,
+                    lastPageIndex = remotePage,
+                    totalPages = remoteTotal,
+                    lastReadAt = remoteReadAt,
+                    fromDevice = fromDev
+                )
             }
         }
 
@@ -346,7 +491,7 @@ class GistSyncEngine(
             cloudMap.values.sortedWith { a, b -> LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
         )
         store.saveRemoteLocalSeries()
-        return updatedLocal to store.remoteLocalSeries.size
+        return Triple(updatedLocal, store.remoteLocalSeries.size, bestSyncedComic)
     }
 
     suspend fun pushLocalLibrary(silent: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
@@ -420,9 +565,15 @@ class GistSyncEngine(
             }
             if (rawContent.isBlank()) return@withContext Result.success("Remote Local Library is empty")
             val remote = unwrapEnvelope(rawContent, config.passphrase)
-            val (updatedLocal, cloudOnly) = applyRemoteLocalLibrary(remote)
+            val (updatedLocal, cloudOnly, bestComic) = applyRemoteLocalLibrary(remote)
             mainHandler.post { onDataChanged?.invoke() }
-            val msg = "Synced Local Library from ${remote.optString("deviceName", "PC")} ($updatedLocal resumed • $cloudOnly missing local files)"
+            val devName = remote.optString("deviceName", "PC")
+            val msg = if (bestComic != null) {
+                val pg = bestComic.lastPageIndex + 1
+                "Synced from $devName! Tap Continue on Home for ${bestComic.seriesTitle.ifBlank { bestComic.title }} — ${bestComic.title} (p.$pg)"
+            } else {
+                "Synced Local Library from $devName ($updatedLocal resumed • $cloudOnly missing local files)"
+            }
             emitStatus(msg)
             Result.success(msg)
         } catch (e: Exception) {
@@ -856,19 +1007,78 @@ class GistSyncEngine(
         const val LOCAL_LIB_GIST_FILENAME = "kuroshield_local_library.json"
         private const val PBKDF2_ITER = 100_000
         private val EXT_REGEX = Regex("\\.(cbz|zip|cbr|cbt|tar|epub|pdf)$", RegexOption.IGNORE_CASE)
-        private val SEP_REGEX = Regex("[_\\-.]+")
+        private val BRACKET_TAG_REGEX = Regex("[\\[({][^\\])}]*[\\])}]")
+        private val SEP_REGEX = Regex("[_\\-.\\\\/:]+")
         private val WS_REGEX = Regex("\\s+")
-        private val CH_NUM_REGEX = Regex("(?:ch(?:apter)?\\s*)?0*(\\d+(?:\\.\\d+)?)\\b", RegexOption.IGNORE_CASE)
+        private val EXPLICIT_CH_REGEX = Regex("\\b(?:chapter|chap|ch|episode|ep|c)\\s*0*(\\d+(?:\\.\\d+)?)\\b|#\\s*0*(\\d+(?:\\.\\d+)?)\\b", RegexOption.IGNORE_CASE)
+        private val ANY_NUM_REGEX = Regex("\\b0*(\\d+(?:\\.\\d+)?)\\b")
+        private val TRAILING_MARKER_REGEX = Regex("\\s*(?:(?:chapter|chap|ch|episode|ep|volume|vol|season|s|part|pt|#)\\s*\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?).*$", RegexOption.IGNORE_CASE)
+        private val GENERIC_FOLDERS = setOf(
+            "manga", "manhwa", "manhua", "comics", "comic", "webtoon", "webtoons",
+            "local", "library", "downloads", "download", "chapters", "chapter",
+            "raw", "raws", "cbz", "cbr", "zip", "pdf", "epub", "books", "reading",
+            "action", "romance", "fantasy", "isekai", "drama", "completed", "ongoing"
+        )
+        private val GENERIC_FOLDER_PATTERN = Regex("^(?:season|s|vol|volume|part|pt|book|arc)\\s*0*\\d+$", RegexOption.IGNORE_CASE)
+        private val GENERIC_CH_LABEL_PATTERN = Regex("^(?:chapter|chap|ch|episode|ep|c|vol|volume)?\\s*0*\\d+(?:\\.\\d+)?$", RegexOption.IGNORE_CASE)
+        private val STOP_WORDS = setOf("the", "of", "a", "an", "and", "to", "in", "ch", "chap", "chapter", "ep", "episode", "vol", "volume", "season", "s", "part")
 
         fun normLibKey(str: String): String =
             str.lowercase(Locale.US)
                 .replace(EXT_REGEX, "")
+                .replace(BRACKET_TAG_REGEX, " ")
                 .replace(SEP_REGEX, " ")
                 .replace(WS_REGEX, " ")
                 .trim()
 
-        fun extractChapterNum(str: String): String =
-            CH_NUM_REGEX.find(normLibKey(str))?.groupValues?.getOrNull(1).orEmpty()
+        fun isGenericFolderName(str: String): Boolean {
+            val n = normLibKey(str)
+            if (n.isBlank()) return true
+            return n in GENERIC_FOLDERS || GENERIC_FOLDER_PATTERN.matches(n)
+        }
+
+        fun isGenericChapterLabel(str: String): Boolean {
+            val n = normLibKey(str)
+            return n.isBlank() || GENERIC_CH_LABEL_PATTERN.matches(n)
+        }
+
+        fun seriesBaseName(str: String): String {
+            val n = normLibKey(str)
+            if (n.isBlank()) return ""
+            val stripped = n.replace(TRAILING_MARKER_REGEX, "").trim()
+            return if (stripped.length >= 2) stripped else n
+        }
+
+        fun extractChapterNum(str: String): String {
+            val n = normLibKey(str)
+            if (n.isBlank()) return ""
+            EXPLICIT_CH_REGEX.findAll(n).lastOrNull()?.let { m ->
+                val raw = m.groupValues[1].ifBlank { m.groupValues[2] }
+                if (raw.isNotBlank()) return normalizeNum(raw)
+            }
+            ANY_NUM_REGEX.findAll(n).lastOrNull()?.let { m ->
+                val raw = m.groupValues[1]
+                if (raw.isNotBlank()) return normalizeNum(raw)
+            }
+            return ""
+        }
+
+        private fun normalizeNum(raw: String): String {
+            val stripped = raw.trimStart('0').ifBlank { "0" }
+            return if (stripped.contains('.')) stripped.trimEnd('0').trimEnd('.').ifBlank { "0" } else stripped
+        }
+
+        fun tokenSimilarity(a: String, b: String): Double {
+            val ta = normLibKey(a).split(' ').filter { it.length >= 2 && it !in STOP_WORDS }.toSet()
+            val tb = normLibKey(b).split(' ').filter { it.length >= 2 && it !in STOP_WORDS }.toSet()
+            if (ta.isEmpty() || tb.isEmpty()) return 0.0
+            val inter = ta.intersect(tb).size.toDouble()
+            val minSize = minOf(ta.size, tb.size).toDouble()
+            val union = ta.union(tb).size.toDouble()
+            val jaccard = inter / union
+            val contain = inter / minSize
+            return maxOf(jaccard, if (minSize >= 2 && contain == 1.0) 0.9 else 0.0)
+        }
 
         fun wrapEnvelope(payload: JSONObject, passphrase: String): String {
             if (passphrase.isBlank()) {

@@ -742,6 +742,67 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         } else {
             home.continueSection.visibility = View.GONE
         }
+
+        // Local / Gist-synced Continue Reading card (works even with different nested folders!)
+        val latestLocal = store.localComics.filter { it.lastReadAt > 0L }.maxByOrNull { it.lastReadAt }
+        val latestRemote = store.remoteLocalSeries.filter { it.lastReadAt > 0L }.maxByOrNull { it.lastReadAt }
+        val useRemote = latestRemote != null && (latestLocal == null || latestRemote.lastReadAt > latestLocal.lastReadAt)
+
+        when {
+            latestLocal != null && !useRemote -> {
+                home.localContinueCard.visibility = View.VISIBLE
+                val seriesName = latestLocal.seriesTitle.ifBlank { latestLocal.title }
+                val pgText = if (latestLocal.pageCount > 0) {
+                    "Page ${latestLocal.lastPageIndex + 1}/${latestLocal.pageCount}"
+                } else {
+                    "Page ${latestLocal.lastPageIndex + 1}"
+                }
+                home.tvLocalContinueLabel.text = "CONTINUE LOCAL READING"
+                home.tvLocalContinueLabel.setTextColor(getColor(R.color.accent_green))
+                home.tvLocalContinueTitle.text = seriesName
+                home.tvLocalContinueSub.text = if (latestLocal.title != seriesName) {
+                    "${latestLocal.title} • $pgText"
+                } else {
+                    "${latestLocal.format} • $pgText"
+                }
+                home.btnLocalContinue.text = "Continue ▶"
+                val openAction = View.OnClickListener {
+                    Toast.makeText(this, "Opening $seriesName — ${latestLocal.title}...", Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch {
+                        val res = app.localComicEngine.openComic(latestLocal, startFromBeginning = false)
+                        if (res.chapter != null) {
+                            ReaderSession.currentChapter = res.chapter
+                            startActivity(Intent(this@MainActivity, MangaReaderActivity::class.java))
+                        } else {
+                            Toast.makeText(this@MainActivity, res.error ?: "Could not open comic", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                home.localContinueCard.setOnClickListener(openAction)
+                home.btnLocalContinue.setOnClickListener(openAction)
+            }
+            latestRemote != null -> {
+                home.localContinueCard.visibility = View.VISIBLE
+                val pgText = if (latestRemote.totalPages > 0) {
+                    "Page ${latestRemote.lastPageIndex + 1}/${latestRemote.totalPages}"
+                } else {
+                    "Page ${latestRemote.lastPageIndex + 1}"
+                }
+                home.tvLocalContinueLabel.text = "☁ SYNCED FROM ${latestRemote.fromDevice.uppercase(Locale.US)}"
+                home.tvLocalContinueLabel.setTextColor(getColor(R.color.accent_manga))
+                home.tvLocalContinueTitle.text = latestRemote.title
+                home.tvLocalContinueSub.text = "${latestRemote.lastChapterTitle.ifBlank { "Latest" }} • $pgText — Copy file & Rescan"
+                home.btnLocalContinue.text = "Details"
+                val infoAction = View.OnClickListener {
+                    showRemoteLocalSeriesDialog(latestRemote) { refreshHomeDashboard() }
+                }
+                home.localContinueCard.setOnClickListener(infoAction)
+                home.btnLocalContinue.setOnClickListener(infoAction)
+            }
+            else -> {
+                home.localContinueCard.visibility = View.GONE
+            }
+        }
     }
 
     private fun setupOverlays() {
@@ -1810,6 +1871,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             else app.syncEngine.pullLocalLibrary(silent = false)
             res.onSuccess { msg ->
                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                refreshHomeDashboard()
                 onChanged()
             }.onFailure { err ->
                 Toast.makeText(this@MainActivity, err.message ?: "Sync failed", Toast.LENGTH_LONG).show()
@@ -2733,6 +2795,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
     override fun onResume() {
         super.onResume()
         app.syncEngine.startPolling()
+        refreshHomeDashboard()
     }
 
     override fun onPause() {

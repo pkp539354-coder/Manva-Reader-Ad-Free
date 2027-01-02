@@ -8,19 +8,77 @@ const LOCAL_LIB_GIST_FILENAME = 'kuroshield_local_library.json';
 const PBKDF2_ITER = 100000;
 const DEFAULT_INTERVAL_MIN = 10;
 
+const GENERIC_FOLDERS = new Set([
+  'manga', 'manhwa', 'manhua', 'comics', 'comic', 'webtoon', 'webtoons',
+  'local', 'library', 'downloads', 'download', 'chapters', 'chapter',
+  'raw', 'raws', 'cbz', 'cbr', 'zip', 'pdf', 'epub', 'books', 'reading',
+  'action', 'romance', 'fantasy', 'isekai', 'drama', 'completed', 'ongoing'
+]);
+const GENERIC_FOLDER_RE = /^(?:season|s|vol|volume|part|pt|book|arc)\s*0*\d+$/i;
+const GENERIC_CH_LABEL_RE = /^(?:chapter|chap|ch|episode|ep|c|vol|volume)?\s*0*\d+(?:\.\d+)?$/i;
+const STOP_WORDS = new Set(['the', 'of', 'a', 'an', 'and', 'to', 'in', 'ch', 'chap', 'chapter', 'ep', 'episode', 'vol', 'volume', 'season', 's', 'part']);
+
 function normLibKey(str) {
   return String(str || '')
     .toLowerCase()
     .replace(/\.(cbz|zip|cbr|cbt|tar|epub|pdf)$/i, '')
-    .replace(/[_\-.]+/g, ' ')
+    .replace(/[\[({][^\])}]*[\])}]/g, ' ')
+    .replace(/[_\-.\\/:]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+function isGenericFolderName(str) {
+  const n = normLibKey(str);
+  if (!n) return true;
+  return GENERIC_FOLDERS.has(n) || GENERIC_FOLDER_RE.test(n);
+}
+
+function isGenericChapterLabel(str) {
+  const n = normLibKey(str);
+  return !n || GENERIC_CH_LABEL_RE.test(n);
+}
+
+function seriesBaseName(str) {
+  const n = normLibKey(str);
+  if (!n) return '';
+  const stripped = n.replace(/\s*(?:(?:chapter|chap|ch|episode|ep|volume|vol|season|s|part|pt|#)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?).*$/i, '').trim();
+  return stripped.length >= 2 ? stripped : n;
+}
+
+function normalizeNum(raw) {
+  const stripped = String(raw || '').replace(/^0+/, '') || '0';
+  return stripped.includes('.') ? (stripped.replace(/0+$/, '').replace(/\.$/, '') || '0') : stripped;
+}
+
 function extractChapterNum(str) {
-  const cleaned = normLibKey(str);
-  const m = cleaned.match(/(?:ch(?:apter)?\s*)?0*(\d+(?:\.\d+)?)\b/i);
-  return m ? m[1] : '';
+  const n = normLibKey(str);
+  if (!n) return '';
+  const explicitMatches = Array.from(n.matchAll(/\b(?:chapter|chap|ch|episode|ep|c)\s*0*(\d+(?:\.\d+)?)\b|#\s*0*(\d+(?:\.\d+)?)\b/gi));
+  if (explicitMatches.length) {
+    const last = explicitMatches[explicitMatches.length - 1];
+    const raw = last[1] || last[2];
+    if (raw) return normalizeNum(raw);
+  }
+  const anyMatches = Array.from(n.matchAll(/\b0*(\d+(?:\.\d+)?)\b/g));
+  if (anyMatches.length) {
+    const raw = anyMatches[anyMatches.length - 1][1];
+    if (raw) return normalizeNum(raw);
+  }
+  return '';
+}
+
+function tokenSimilarity(a, b) {
+  const ta = new Set(normLibKey(a).split(' ').filter(t => t.length >= 2 && !STOP_WORDS.has(t)));
+  const tb = new Set(normLibKey(b).split(' ').filter(t => t.length >= 2 && !STOP_WORDS.has(t)));
+  if (!ta.size || !tb.size) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  const minSize = Math.min(ta.size, tb.size);
+  const union = ta.size + tb.size - inter;
+  const jaccard = inter / union;
+  const contain = inter / minSize;
+  return Math.max(jaccard, (minSize >= 2 && contain === 1) ? 0.9 : 0);
 }
 
 const DEFAULT_SYNC_CONFIG = {
@@ -413,9 +471,13 @@ class GistSyncEngine {
         kind: ch.kind || 'archive',
         pageCount: Number(ch.pageCount || 0)
       }));
+      const rawTitle = s.title || '';
+      const chBase = prog?.lastChapterTitle ? seriesBaseName(prog.lastChapterTitle) : (s.chapters?.[0]?.title ? seriesBaseName(s.chapters[0].title) : '');
+      const effectiveTitle = (isGenericFolderName(rawTitle) && chBase.length >= 3) ? chBase : rawTitle;
       return {
-        normKey: normLibKey(s.title),
-        title: s.title || '',
+        normKey: normLibKey(effectiveTitle),
+        seriesBase: seriesBaseName(effectiveTitle),
+        title: rawTitle,
         chapterCount: (s.chapters || []).length,
         chapters,
         lastChapterNorm: prog?.lastChapterTitle ? normLibKey(prog.lastChapterTitle) : '',
@@ -434,25 +496,88 @@ class GistSyncEngine {
     };
   }
 
+  _buildLocalSeriesCandidates(s, ch = null) {
+    const out = new Set();
+    if (s?.title) {
+      const st = normLibKey(s.title);
+      if (st && !isGenericFolderName(st)) {
+        out.add(st);
+        const sb = seriesBaseName(s.title);
+        if (sb && !isGenericFolderName(sb)) out.add(sb);
+      }
+    }
+    const sampleTitle = ch?.title || s?.chapters?.[0]?.title || '';
+    if (sampleTitle) {
+      const tb = seriesBaseName(sampleTitle);
+      if (tb.length >= 3 && !isGenericFolderName(tb)) out.add(tb);
+    }
+    return out;
+  }
+
+  _seriesMatchesCandidates(localCandidates, remoteCandidates) {
+    for (const rc of remoteCandidates) {
+      if (!rc) continue;
+      for (const lc of localCandidates) {
+        if (!lc) continue;
+        if (lc === rc) return true;
+        if (tokenSimilarity(lc, rc) >= 0.72) return true;
+      }
+    }
+    return false;
+  }
+
   reconcileLocalRemoteSeries() {
     const lib = this.store.localLibrary;
     if (!lib || !Array.isArray(lib.remoteSeries) || !lib.remoteSeries.length) return;
-    const localKeys = new Set((lib.series || []).map(s => normLibKey(s.title)));
-    lib.remoteSeries = lib.remoteSeries.filter(rs => rs && rs.normKey && !localKeys.has(rs.normKey));
+    const allLocalCands = (lib.series || []).map(s => this._buildLocalSeriesCandidates(s));
+    lib.remoteSeries = lib.remoteSeries.filter((rs) => {
+      if (!rs) return false;
+      const rc = new Set();
+      if (rs.normKey && !isGenericFolderName(rs.normKey)) rc.add(rs.normKey);
+      if (rs.title) {
+        const rb = seriesBaseName(rs.title);
+        if (rb && !isGenericFolderName(rb)) rc.add(rb);
+      }
+      if (rs.lastChapterTitle) {
+        const cb = seriesBaseName(rs.lastChapterTitle);
+        if (cb.length >= 3 && !isGenericFolderName(cb)) rc.add(cb);
+      }
+      return !allLocalCands.some(lc => this._seriesMatchesCandidates(lc, rc));
+    });
   }
 
-  _findMatchingLocalChapter(localSeries, lastNorm, lastTitle) {
-    const chapters = localSeries?.chapters || [];
-    if (!chapters.length) return null;
+  _stripSeriesPrefix(title, seriesCandidates) {
+    let t = normLibKey(title);
+    const sorted = Array.from(seriesCandidates || []).sort((a, b) => b.length - a.length);
+    for (const sc of sorted) {
+      if (sc.length >= 3 && t.startsWith(sc + ' ')) {
+        t = t.slice(sc.length + 1).trim();
+        break;
+      }
+    }
+    return t;
+  }
+
+  _findMatchingLocalChapter(chapters, lastNorm, lastTitle, seriesCandidates = new Set()) {
+    if (!chapters || !chapters.length) return null;
     const needle = lastNorm || normLibKey(lastTitle);
     if (needle) {
       const exact = chapters.find(c => normLibKey(c.title) === needle);
       if (exact) return exact;
     }
-    const num = extractChapterNum(lastTitle || lastNorm);
+    const remoteRem = this._stripSeriesPrefix(lastTitle || lastNorm, seriesCandidates);
+    if (remoteRem) {
+      const remMatch = chapters.find(c => this._stripSeriesPrefix(c.title, seriesCandidates) === remoteRem);
+      if (remMatch) return remMatch;
+    }
+    const num = extractChapterNum(remoteRem || lastTitle || lastNorm);
     if (num) {
-      const matches = chapters.filter(c => extractChapterNum(c.title) === num);
+      const matches = chapters.filter(c => extractChapterNum(this._stripSeriesPrefix(c.title, seriesCandidates) || c.title) === num);
       if (matches.length === 1) return matches[0];
+      if (matches.length > 1) {
+        matches.sort((a, b) => tokenSimilarity(normLibKey(b.title), needle) - tokenSimilarity(normLibKey(a.title), needle));
+        return matches[0];
+      }
     }
     return null;
   }
@@ -463,59 +588,100 @@ class GistSyncEngine {
     }
     const lib = this.store.localLibrary;
     if (!lib.progress) lib.progress = {};
-    const localByNorm = new Map();
-    for (const s of (lib.series || [])) {
-      const nk = normLibKey(s.title);
-      if (nk) localByNorm.set(nk, s);
+    const allLocalSeries = lib.series || [];
+    const flatEntries = [];
+    for (const s of allLocalSeries) {
+      for (const ch of (s.chapters || [])) {
+        flatEntries.push({ series: s, ch, cands: this._buildLocalSeriesCandidates(s, ch) });
+      }
     }
 
     let updatedLocal = 0;
     const cloudOnlyMap = new Map();
     for (const existing of (lib.remoteSeries || [])) {
-      if (existing && existing.normKey && !localByNorm.has(existing.normKey)) {
+      if (existing && existing.normKey) {
         cloudOnlyMap.set(existing.normKey, existing);
       }
     }
 
     for (const rs of remote.series) {
       if (!rs || !rs.title) continue;
-      const nk = rs.normKey || normLibKey(rs.title);
-      if (!nk) continue;
-      const localSeries = localByNorm.get(nk);
+      const rnk = rs.normKey || normLibKey(rs.title);
+      const rc = new Set();
+      if (rnk && !isGenericFolderName(rnk)) rc.add(rnk);
+      if (rs.seriesBase && !isGenericFolderName(rs.seriesBase)) rc.add(normLibKey(rs.seriesBase));
+      const tb = seriesBaseName(rs.title);
+      if (tb.length >= 2 && !isGenericFolderName(tb)) rc.add(tb);
+      const cb = seriesBaseName(rs.lastChapterTitle || '');
+      if (cb.length >= 3 && !isGenericFolderName(cb)) rc.add(cb);
+
+      const canonicalKey = (isGenericFolderName(rnk) && cb.length >= 3) ? cb : (rnk || normLibKey(rs.title));
+      const displayTitle = (isGenericFolderName(rs.title) && cb.length >= 3)
+        ? (cb.charAt(0).toUpperCase() + cb.slice(1))
+        : rs.title;
       const remoteReadAt = Number(rs.lastReadAt || 0);
 
-      if (localSeries) {
-        cloudOnlyMap.delete(nk);
-        const curProg = lib.progress[localSeries.key] || {};
-        const curReadAt = Number(curProg.lastReadAt || 0);
-        if (rs.lastChapterTitle && remoteReadAt > curReadAt) {
-          const matchedCh = this._findMatchingLocalChapter(localSeries, rs.lastChapterNorm, rs.lastChapterTitle);
-          if (matchedCh) {
-            lib.progress[localSeries.key] = {
-              ...curProg,
-              lastChapterPath: matchedCh.path,
-              lastChapterTitle: matchedCh.title,
-              lastPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
-              totalPages: Math.max(0, Number(rs.totalPages || curProg.totalPages || 0)),
-              lastReadAt: remoteReadAt
-            };
-            updatedLocal++;
-          } else {
-            // Series exists locally, keep note of synced chapter that hasn't been copied yet
-            lib.progress[localSeries.key] = {
-              ...curProg,
-              syncedMissingChapterTitle: rs.lastChapterTitle,
-              syncedMissingPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
-              syncedFromDevice: remote.deviceName || 'Other device'
-            };
+      // Find all matching local entries across ANY nested folder structure!
+      let matchedEntries = flatEntries.filter(e => this._seriesMatchesCandidates(e.cands, rc));
+      let matchedEntry = null;
+      if (matchedEntries.length) {
+        const ch = this._findMatchingLocalChapter(matchedEntries.map(e => e.ch), rs.lastChapterNorm, rs.lastChapterTitle, rc);
+        if (ch) matchedEntry = matchedEntries.find(e => e.ch === ch) || null;
+      } else if (rs.lastChapterTitle) {
+        const needle = rs.lastChapterNorm || normLibKey(rs.lastChapterTitle);
+        if (needle.length >= 6 && !isGenericChapterLabel(needle)) {
+          const exact = flatEntries.filter(e => normLibKey(e.ch.title) === needle);
+          if (exact.length === 1) matchedEntry = exact[0];
+        }
+        if (!matchedEntry) {
+          const targetNum = extractChapterNum(rs.lastChapterTitle);
+          if (targetNum && needle.length >= 6) {
+            const scored = flatEntries
+              .filter(e => extractChapterNum(e.ch.title) === targetNum)
+              .map(e => ({ e, score: tokenSimilarity(seriesBaseName(e.ch.title), seriesBaseName(rs.lastChapterTitle)) }))
+              .filter(x => x.score >= 0.72)
+              .sort((a, b) => b.score - a.score);
+            if (scored.length) matchedEntry = scored[0].e;
           }
         }
+      }
+
+      if (matchedEntry) {
+        cloudOnlyMap.delete(canonicalKey);
+        cloudOnlyMap.delete(rnk);
+        const sKey = matchedEntry.series.key;
+        const curProg = lib.progress[sKey] || {};
+        const curReadAt = Number(curProg.lastReadAt || 0);
+        if (rs.lastChapterTitle && (remoteReadAt > curReadAt || (curReadAt === 0 && remoteReadAt > 0))) {
+          lib.progress[sKey] = {
+            ...curProg,
+            lastChapterPath: matchedEntry.ch.path,
+            lastChapterTitle: matchedEntry.ch.title,
+            lastPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
+            totalPages: Math.max(0, Number(rs.totalPages || curProg.totalPages || 0)),
+            lastReadAt: remoteReadAt
+          };
+          updatedLocal++;
+        }
+      } else if (matchedEntries.length) {
+        cloudOnlyMap.delete(canonicalKey);
+        cloudOnlyMap.delete(rnk);
+        const sKey = matchedEntries[0].series.key;
+        const curProg = lib.progress[sKey] || {};
+        if (rs.lastChapterTitle && remoteReadAt > Number(curProg.lastReadAt || 0)) {
+          lib.progress[sKey] = {
+            ...curProg,
+            syncedMissingChapterTitle: rs.lastChapterTitle,
+            syncedMissingPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
+            syncedFromDevice: remote.deviceName || 'Other device'
+          };
+        }
       } else {
-        const prev = cloudOnlyMap.get(nk);
-        if (!prev || Number(rs.lastReadAt || 0) >= Number(prev.lastReadAt || 0)) {
-          cloudOnlyMap.set(nk, {
-            normKey: nk,
-            title: rs.title,
+        const prev = cloudOnlyMap.get(canonicalKey);
+        if (!prev || remoteReadAt >= Number(prev.lastReadAt || 0)) {
+          cloudOnlyMap.set(canonicalKey, {
+            normKey: canonicalKey,
+            title: displayTitle,
             chapterCount: Number(rs.chapterCount || (rs.chapters || []).length || 0),
             chapters: Array.isArray(rs.chapters) ? rs.chapters.slice(0, 500) : [],
             lastChapterTitle: rs.lastChapterTitle || '',
