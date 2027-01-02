@@ -29,6 +29,7 @@ class LocalStore(private val context: Context) {
     private val offlineFile = File(dir, "offline_chapters.json")
     private val localComicsFile = File(dir, "local_comics.json")
     private val localLibraryRootsFile = File(dir, "local_library_roots.json")
+    private val remoteLocalSeriesFile = File(dir, "local_library_remote.json")
 
     var settings: GlobalSettings = loadSettings()
         private set
@@ -44,6 +45,7 @@ class LocalStore(private val context: Context) {
     val offlineChapters: MutableList<OfflineChapter> = loadOfflineChapters()
     val localComics: MutableList<LocalComic> = loadLocalComics()
     val localLibraryRoots: MutableList<LocalLibraryRoot> = loadLocalLibraryRoots()
+    val remoteLocalSeries: MutableList<RemoteLocalSeries> = loadRemoteLocalSeries()
 
     var activeTabId: String?
         get() = context.getSharedPreferences("kuro_prefs", Context.MODE_PRIVATE)
@@ -824,6 +826,77 @@ class LocalStore(private val context: Context) {
                         )
                     )
                 }
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    fun saveRemoteLocalSeries() {
+        val arr = JSONArray()
+        remoteLocalSeries.forEach { rs ->
+            val chArr = JSONArray()
+            rs.chapters.take(500).forEach { ch ->
+                chArr.put(JSONObject().apply {
+                    put("normTitle", ch.normTitle)
+                    put("title", ch.title)
+                    put("kind", ch.kind)
+                    put("pageCount", ch.pageCount)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("normKey", rs.normKey)
+                put("title", rs.title)
+                put("chapterCount", rs.chapterCount)
+                put("chapters", chArr)
+                put("lastChapterTitle", rs.lastChapterTitle)
+                put("lastPageIndex", rs.lastPageIndex)
+                put("totalPages", rs.totalPages)
+                put("lastReadAt", rs.lastReadAt)
+                put("fromDevice", rs.fromDevice)
+            })
+        }
+        writeAtomic(remoteLocalSeriesFile, arr.toString())
+    }
+
+    private fun loadRemoteLocalSeries(): MutableList<RemoteLocalSeries> {
+        val list = mutableListOf<RemoteLocalSeries>()
+        val raw = readTextOrNull(remoteLocalSeriesFile) ?: return list
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val nk = o.optString("normKey")
+                val title = o.optString("title")
+                if (nk.isBlank() || title.isBlank()) continue
+                val chList = mutableListOf<RemoteLocalChapter>()
+                o.optJSONArray("chapters")?.let { chArr ->
+                    for (j in 0 until chArr.length()) {
+                        val co = chArr.optJSONObject(j) ?: continue
+                        val ct = co.optString("title")
+                        if (ct.isBlank()) continue
+                        chList.add(
+                            RemoteLocalChapter(
+                                normTitle = co.optString("normTitle"),
+                                title = ct,
+                                kind = co.optString("kind", "archive"),
+                                pageCount = co.optInt("pageCount", 0)
+                            )
+                        )
+                    }
+                }
+                list.add(
+                    RemoteLocalSeries(
+                        normKey = nk,
+                        title = title,
+                        chapterCount = o.optInt("chapterCount", chList.size),
+                        chapters = chList,
+                        lastChapterTitle = o.optString("lastChapterTitle"),
+                        lastPageIndex = o.optInt("lastPageIndex", 0),
+                        totalPages = o.optInt("totalPages", 0),
+                        lastReadAt = o.optLong("lastReadAt", 0L),
+                        fromDevice = o.optString("fromDevice", "Other device")
+                    )
+                )
             }
         } catch (_: Exception) {}
         return list

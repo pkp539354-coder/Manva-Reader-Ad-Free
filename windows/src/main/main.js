@@ -773,6 +773,9 @@ function setupIpc() {
     const scanned = scanLocalLibrary(store.localLibrary.roots, store.localCoversDir);
     store.localLibrary.series = scanned.series;
     store.localLibrary.scannedAt = scanned.scannedAt;
+    if (syncEngine && typeof syncEngine.reconcileLocalRemoteSeries === 'function') {
+      syncEngine.reconcileLocalRemoteSeries();
+    }
     store.saveLocalLibrary(true);
     scheduleEmitState(true);
     return scanned;
@@ -888,6 +891,7 @@ function setupIpc() {
       lastReadAt: Date.now()
     };
     store.saveLocalLibrary(false);
+    syncEngine?.schedulePush();
     return { ok: true };
   });
 
@@ -965,6 +969,22 @@ function setupIpc() {
   ipcMain.handle('sync:pullNow', async () => {
     if (!syncEngine) return { ok: false, error: 'Sync not ready' };
     const res = await syncEngine.pullNow(false, true);
+    scheduleEmitState(true);
+    return res;
+  });
+  ipcMain.handle('sync:pushLocalLibrary', async () => {
+    if (!syncEngine) return { ok: false, error: 'Sync not ready' };
+    const res = await syncEngine.pushLocalLibrary(false);
+    if (res && res.ok) sendUI('toast', res.message || 'Local Library pushed to Gist!');
+    else if (res && res.error) sendUI('toast', res.error);
+    scheduleEmitState(true);
+    return res;
+  });
+  ipcMain.handle('sync:pullLocalLibrary', async () => {
+    if (!syncEngine) return { ok: false, error: 'Sync not ready' };
+    const res = await syncEngine.pullLocalLibrary(false);
+    if (res && res.ok) sendUI('toast', res.message || 'Local Library pulled from Gist!');
+    else if (res && res.error) sendUI('toast', res.error);
     scheduleEmitState(true);
     return res;
   });

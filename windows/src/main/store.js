@@ -108,11 +108,13 @@ class LocalStore {
     this.scrollPositions = this._read('scroll_positions.json', {});
     this.customBlocked = this._read('custom_blocked.json', []);
     this.customAllowed = this._read('custom_allowed.json', []);
-    const rawLocalLib = this._read('local_library.json', { roots: [], series: [], progress: {}, scannedAt: 0 });
+    const rawLocalLib = this._read('local_library.json', { roots: [], series: [], progress: {}, remoteSeries: [], lastLibSyncAt: 0, scannedAt: 0 });
     this.localLibrary = {
       roots: Array.isArray(rawLocalLib.roots) ? rawLocalLib.roots : [],
       series: Array.isArray(rawLocalLib.series) ? rawLocalLib.series : [],
       progress: rawLocalLib.progress && typeof rawLocalLib.progress === 'object' ? rawLocalLib.progress : {},
+      remoteSeries: Array.isArray(rawLocalLib.remoteSeries) ? rawLocalLib.remoteSeries : [],
+      lastLibSyncAt: Number(rawLocalLib.lastLibSyncAt || 0),
       scannedAt: rawLocalLib.scannedAt || 0
     };
     this.localCoversDir = path.join(this.dir, 'local_covers');

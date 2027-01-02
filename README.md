@@ -2,33 +2,32 @@
 
 An Android & Windows **tabbed browser** with **Brave/uBlock ad, tracker, and popup blocking**, a **Kuro Reader-style Local Comic Reader**, **YACReader PC features**, and **optional encrypted Phone ↔ PC Sync** (off by default — 100% local unless you enable it).
 
-## Download — Unified Release **v1.8.8** (Android + Windows PC)
+## Download — Unified Release **v1.8.9** (Android + Windows PC)
 
-All downloads live together on the **[v1.8.8 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.8)**:
+All downloads live together on the **[v1.8.9 Release Page](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/tag/v1.8.9)**:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Android (8.0+)** | **[KuroShield-v1.8.8.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-v1.8.8.apk)** | Mapped Library Folder + Series Chapter Picker + Prev/Next *(unchanged from v1.8.7)* |
-| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-Windows-Portable.exe)** | Local Reader opens as a real browser tab alongside web tabs |
-| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.8-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.8/KuroShield-Windows-1.8.8-Setup.exe)** | Desktop & Start Menu shortcuts |
+| **Android (8.0+)** | **[KuroShield-v1.8.9.apk](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.9/KuroShield-v1.8.9.apk)** | Local Library **↑ Push Gist / ↓ Pull Gist** + Cloud-Only badges |
+| **Windows PC (Portable)** | **[KuroShield-Windows-Portable.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.9/KuroShield-Windows-Portable.exe)** | Local Library **↑ Push Gist / ↓ Pull Gist** + Reader Tabs |
+| **Windows PC (Installer)** | **[KuroShield-Windows-1.8.9-Setup.exe](https://github.com/pkp539354-coder/Manva-Reader-Ad-Free/releases/download/v1.8.9/KuroShield-Windows-1.8.9-Setup.exe)** | Desktop & Start Menu shortcuts |
 
-### What's New in v1.8.8 (Windows PC + Android Unified Release)
-- **Windows PC — Local Reader Opens as a Real Browser Tab (`kuro://reader`):**
-  - Opening any local chapter (from your **Mapped Library**, **Open Single CBZ**, **Open One Folder**, or an **extracted web chapter**) now opens it in its own tab (`📖 Manga Title`) right alongside your website and Home tabs!
-  - Switch freely between Reader tabs and websites without losing your **chapter, page, scroll position, zoom, or HUD state** (press **`F11`** in fullscreen to reveal the tab strip; press **`Esc`** or **double right-click** to reveal the Reader controls & **`Next Ch. ›`** button).
-  - Clicking **Prev / Next Chapter** or picking another chapter from **`☰ Chapters`** inside a Reader tab reuses that tab cleanly; closing the tab (`✕` or `Ctrl+W`) saves your reading progress.
-  - Local Reader tabs stay **private/local-only** (never pushed to Gist Sync and never wiped by remote tab sync).
-- **Android APK:** Same battle-tested `v1.8.7` build (re-attached as `KuroShield-v1.8.8.apk` and `KuroShield.apk` so Android + Windows stay together in one release).
-- Keeps everything from `v1.8.7`–`v1.8.0`: double right-click in PC fullscreen to show Next Chapter, Android Mapped Local Library Folder + Chapter Picker + Prev/Next, true zero-UI fullscreen, lossless original-byte manga quality, async parallel `.cbz`/`.zip` extraction + 3-chapter LRU cache + next-chapter pre-extraction, virtualized 60fps scrolling, Fit/BG/Gap/Auto-Scroll controls, normal middle-mouse button, editable shortcuts (`F1`), Undo / Manage / Reset Zapped Elements, hidden scrollbars on all PC sites, `Ctrl + Mouse Wheel` zoom, 10-minute default encrypted sync, WEBTOON App handoff, and **81,122 built-in uBlock/EasyList rules**.
+### What's New in v1.8.9 (Android + Windows PC)
+- **Local Library Gist Sync (Both Windows PC & Android!):**
+  - Dedicated **`↑ Push Gist`** and **`↓ Pull Gist`** buttons right inside the **Local Library** section on **Windows Home & Library modal** AND inside **Android Local Reader** (reusing your existing Secret Gist Token, Gist ID & optional AES-256-GCM passphrase!).
+  - Uses a dedicated encrypted file **`kuroshield_local_library.json`** inside the same Secret Gist so pushing/pulling your Local Library **never overwrites your open web tabs**, while the 10-minute auto-sync also keeps it updated automatically when Library Sync is ON.
+  - Matches series & chapters cross-device by normalized title (ignoring `.cbz`/`.zip`/`.cbr` extensions, underscores, dashes, and path differences) with chapter-number fallback: **newer reading progress wins** and updates your **Resume chapter & exact page** automatically!
+  - Series present on the other device but not yet copied locally appear with a **`☁ Synced`** badge listing their chapters and resume page. Copy the same folder/CBZ files once (via USB, Quick Share, Syncthing, or Drive) and tap **Rescan** to match & clear the badge automatically *(GitHub Gist is text/JSON-only and cannot host large binary CBZ/image archives)*.
+- Keeps everything from `v1.8.8`–`v1.8.0`: Windows Reader opens as a real browser tab (`kuro://reader`), double right-click in PC fullscreen shows Next Chapter, Android Mapped Local Library Folder + Chapter Picker + Prev/Next, true zero-UI fullscreen, lossless original-byte manga quality, async parallel `.cbz`/`.zip` extraction + 3-chapter LRU cache + next-chapter pre-extraction, virtualized 60fps scrolling, Fit/BG/Gap/Auto-Scroll controls, normal middle-mouse button, editable shortcuts (`F1`), Undo / Manage / Reset Zapped Elements, hidden scrollbars on all PC sites, `Ctrl + Mouse Wheel` zoom, 10-minute default encrypted sync, WEBTOON App handoff, and **81,122 built-in uBlock/EasyList rules**.
 
 ### How to Set Up Sync (Once, ~1 Minute)
 1. On GitHub, open **Settings → Developer settings → Personal access tokens** and create a token with **Gists: Read and write** (fine-grained) or tick **`gist`** (classic). Never paste tokens into chat or public repos!
 2. On the **first device** (Android or Windows), open **Sync** → paste your token → *(optional)* add an **Encryption Passphrase** → click **`Create Secret Gist`** (or **Save & Connect** on Windows) → click **`Copy Gist ID`**.
 3. On the **second device**, open **Sync** → paste the **same Token, Gist ID, and Passphrase** → enable **Auto-Sync** → click **Save**.
-4. Done! Both devices sync automatically every **10 minutes** while open (or immediately with **Push Now** / **Pull Now**).
+4. Done! Both devices sync automatically every **10 minutes** while open (or immediately with **Push Now** / **Pull Now**, or **`↑ Push Gist`** / **`↓ Pull Gist`** right inside Local Library).
 
 ### How to install on Android
-1. Tap **KuroShield-v1.8.8.apk** above on your phone.
+1. Tap **KuroShield-v1.8.9.apk** above on your phone.
 2. Open the downloaded file (allow **Install from unknown sources** if prompted).
 3. Open **KuroShield**!
 

@@ -156,6 +156,25 @@ data class LocalComic(
     val addedAt: Long = System.currentTimeMillis()
 )
 
+data class RemoteLocalChapter(
+    val normTitle: String,
+    val title: String,
+    val kind: String = "archive",
+    val pageCount: Int = 0
+)
+
+data class RemoteLocalSeries(
+    val normKey: String,
+    val title: String,
+    val chapterCount: Int = 0,
+    val chapters: List<RemoteLocalChapter> = emptyList(),
+    val lastChapterTitle: String = "",
+    val lastPageIndex: Int = 0,
+    val totalPages: Int = 0,
+    val lastReadAt: Long = 0L,
+    val fromDevice: String = "Other device"
+)
+
 data class GlobalSettings(
     var searchEngine: SearchEngine = SearchEngine.BRAVE,
     var globalShieldsEnabled: Boolean = true,

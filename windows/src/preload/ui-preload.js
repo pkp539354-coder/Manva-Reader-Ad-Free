@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('kuroUI', {
   createSyncGist: (token, passphrase) => ipcRenderer.invoke('sync:createGist', { token, passphrase }),
   syncPushNow: () => ipcRenderer.invoke('sync:pushNow'),
   syncPullNow: () => ipcRenderer.invoke('sync:pullNow'),
+  syncPushLocalLibrary: () => ipcRenderer.invoke('sync:pushLocalLibrary'),
+  syncPullLocalLibrary: () => ipcRenderer.invoke('sync:pullLocalLibrary'),
 
   // Window controls
   winMinimize: () => ipcRenderer.invoke('win:minimize'),

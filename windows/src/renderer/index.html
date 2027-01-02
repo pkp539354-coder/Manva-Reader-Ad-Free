@@ -101,7 +101,9 @@
       <section id="localLibrarySection">
         <div class="sec-head">
           <h2>📚 Local Library <span id="localLibStats" class="muted" style="font-size:12px;font-weight:500"></span></h2>
-          <div style="display:flex;gap:8px;align-items:center">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button id="btnPullLibGist" class="link-btn" title="Pull Local Library & progress from your private GitHub Gist">↓ Pull Gist</button>
+            <button id="btnPushLibGist" class="link-btn" title="Push Local Library & progress to your private GitHub Gist">↑ Push Gist</button>
             <button id="btnManageLibRoots" class="link-btn" style="display:none">Folders</button>
             <button id="btnRescanLib" class="link-btn" style="display:none">↻ Rescan</button>
             <button id="btnAddLibInline" class="link-btn">+ Add Folder</button>

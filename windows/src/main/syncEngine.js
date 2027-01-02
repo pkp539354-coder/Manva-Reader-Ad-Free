@@ -4,8 +4,24 @@ const https = require('https');
 const crypto = require('crypto');
 
 const GIST_FILENAME = 'kuroshield_sync.json';
+const LOCAL_LIB_GIST_FILENAME = 'kuroshield_local_library.json';
 const PBKDF2_ITER = 100000;
 const DEFAULT_INTERVAL_MIN = 10;
+
+function normLibKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\.(cbz|zip|cbr|cbt|tar|epub|pdf)$/i, '')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractChapterNum(str) {
+  const cleaned = normLibKey(str);
+  const m = cleaned.match(/(?:ch(?:apter)?\s*)?0*(\d+(?:\.\d+)?)\b/i);
+  return m ? m[1] : '';
+}
 
 const DEFAULT_SYNC_CONFIG = {
   enabled: false,
@@ -386,6 +402,215 @@ class GistSyncEngine {
     }
   }
 
+  _buildLocalLibraryPayload() {
+    const lib = this.store.localLibrary || { series: [], progress: {} };
+    const progressMap = lib.progress || {};
+    const seriesOut = (lib.series || []).slice(0, 300).map((s) => {
+      const prog = progressMap[s.key] || null;
+      const chapters = (s.chapters || []).slice(0, 500).map((ch) => ({
+        normTitle: normLibKey(ch.title),
+        title: ch.title || '',
+        kind: ch.kind || 'archive',
+        pageCount: Number(ch.pageCount || 0)
+      }));
+      return {
+        normKey: normLibKey(s.title),
+        title: s.title || '',
+        chapterCount: (s.chapters || []).length,
+        chapters,
+        lastChapterNorm: prog?.lastChapterTitle ? normLibKey(prog.lastChapterTitle) : '',
+        lastChapterTitle: prog?.lastChapterTitle || '',
+        lastPageIndex: Number(prog?.lastPageIndex || 0),
+        totalPages: Number(prog?.totalPages || 0),
+        lastReadAt: Number(prog?.lastReadAt || 0)
+      };
+    });
+    return {
+      v: 1,
+      deviceId: this.config.deviceId,
+      deviceName: 'Windows PC',
+      updatedAt: Date.now(),
+      series: seriesOut
+    };
+  }
+
+  reconcileLocalRemoteSeries() {
+    const lib = this.store.localLibrary;
+    if (!lib || !Array.isArray(lib.remoteSeries) || !lib.remoteSeries.length) return;
+    const localKeys = new Set((lib.series || []).map(s => normLibKey(s.title)));
+    lib.remoteSeries = lib.remoteSeries.filter(rs => rs && rs.normKey && !localKeys.has(rs.normKey));
+  }
+
+  _findMatchingLocalChapter(localSeries, lastNorm, lastTitle) {
+    const chapters = localSeries?.chapters || [];
+    if (!chapters.length) return null;
+    const needle = lastNorm || normLibKey(lastTitle);
+    if (needle) {
+      const exact = chapters.find(c => normLibKey(c.title) === needle);
+      if (exact) return exact;
+    }
+    const num = extractChapterNum(lastTitle || lastNorm);
+    if (num) {
+      const matches = chapters.filter(c => extractChapterNum(c.title) === num);
+      if (matches.length === 1) return matches[0];
+    }
+    return null;
+  }
+
+  _applyRemoteLocalLibrary(remote) {
+    if (!remote || !Array.isArray(remote.series)) {
+      return { updatedLocal: 0, cloudOnly: 0 };
+    }
+    const lib = this.store.localLibrary;
+    if (!lib.progress) lib.progress = {};
+    const localByNorm = new Map();
+    for (const s of (lib.series || [])) {
+      const nk = normLibKey(s.title);
+      if (nk) localByNorm.set(nk, s);
+    }
+
+    let updatedLocal = 0;
+    const cloudOnlyMap = new Map();
+    for (const existing of (lib.remoteSeries || [])) {
+      if (existing && existing.normKey && !localByNorm.has(existing.normKey)) {
+        cloudOnlyMap.set(existing.normKey, existing);
+      }
+    }
+
+    for (const rs of remote.series) {
+      if (!rs || !rs.title) continue;
+      const nk = rs.normKey || normLibKey(rs.title);
+      if (!nk) continue;
+      const localSeries = localByNorm.get(nk);
+      const remoteReadAt = Number(rs.lastReadAt || 0);
+
+      if (localSeries) {
+        cloudOnlyMap.delete(nk);
+        const curProg = lib.progress[localSeries.key] || {};
+        const curReadAt = Number(curProg.lastReadAt || 0);
+        if (rs.lastChapterTitle && remoteReadAt > curReadAt) {
+          const matchedCh = this._findMatchingLocalChapter(localSeries, rs.lastChapterNorm, rs.lastChapterTitle);
+          if (matchedCh) {
+            lib.progress[localSeries.key] = {
+              ...curProg,
+              lastChapterPath: matchedCh.path,
+              lastChapterTitle: matchedCh.title,
+              lastPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
+              totalPages: Math.max(0, Number(rs.totalPages || curProg.totalPages || 0)),
+              lastReadAt: remoteReadAt
+            };
+            updatedLocal++;
+          } else {
+            // Series exists locally, keep note of synced chapter that hasn't been copied yet
+            lib.progress[localSeries.key] = {
+              ...curProg,
+              syncedMissingChapterTitle: rs.lastChapterTitle,
+              syncedMissingPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
+              syncedFromDevice: remote.deviceName || 'Other device'
+            };
+          }
+        }
+      } else {
+        const prev = cloudOnlyMap.get(nk);
+        if (!prev || Number(rs.lastReadAt || 0) >= Number(prev.lastReadAt || 0)) {
+          cloudOnlyMap.set(nk, {
+            normKey: nk,
+            title: rs.title,
+            chapterCount: Number(rs.chapterCount || (rs.chapters || []).length || 0),
+            chapters: Array.isArray(rs.chapters) ? rs.chapters.slice(0, 500) : [],
+            lastChapterTitle: rs.lastChapterTitle || '',
+            lastPageIndex: Math.max(0, Number(rs.lastPageIndex || 0)),
+            totalPages: Math.max(0, Number(rs.totalPages || 0)),
+            lastReadAt: remoteReadAt,
+            fromDevice: remote.deviceName || 'Other device'
+          });
+        }
+      }
+    }
+
+    lib.remoteSeries = Array.from(cloudOnlyMap.values()).sort((a, b) =>
+      String(a.title || '').localeCompare(String(b.title || ''), undefined, { numeric: true, sensitivity: 'base' })
+    );
+    lib.lastLibSyncAt = Date.now();
+    this.store.saveLocalLibrary(true);
+    return { updatedLocal, cloudOnly: lib.remoteSeries.length };
+  }
+
+  async pushLocalLibrary(silent = false) {
+    if (!this.isConfigured()) return { ok: false, error: 'Set GitHub Token and Gist ID in Sync (⇄) first' };
+    if (this.isSyncing) return { ok: true, message: 'Already syncing' };
+    this.isSyncing = true;
+    if (!silent) this._emitStatus('Pushing Local Library to Gist...');
+    try {
+      const payload = this._buildLocalLibraryPayload();
+      const envelope = wrapEnvelope(payload, this.config.passphrase);
+      const { code, text } = await httpsJsonRequest(
+        'PATCH',
+        `https://api.github.com/gists/${this.config.gistId.trim()}`,
+        this.config.token.trim(),
+        { files: { [LOCAL_LIB_GIST_FILENAME]: { content: envelope } } }
+      );
+      if (code < 200 || code >= 300) {
+        const err = friendlyHttpError(code, text);
+        this._emitStatus(`Error: ${err}`);
+        return { ok: false, error: err };
+      }
+      this.store.localLibrary.lastLibSyncAt = Date.now();
+      this.store.saveLocalLibrary(true);
+      const totalCh = payload.series.reduce((sum, s) => sum + s.chapterCount, 0);
+      const msg = `Pushed Local Library (${payload.series.length} series • ${totalCh} chapters)`;
+      this._emitStatus(msg);
+      return { ok: true, message: msg, state: this.getPublicState() };
+    } catch (e) {
+      this._emitStatus(`Sync error: ${e.message}`);
+      return { ok: false, error: e.message };
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  async pullLocalLibrary(silent = false) {
+    if (!this.isConfigured()) return { ok: false, error: 'Set GitHub Token and Gist ID in Sync (⇄) first' };
+    if (this.isSyncing) return { ok: true, message: 'Already syncing' };
+    this.isSyncing = true;
+    if (!silent) this._emitStatus('Pulling Local Library from Gist...');
+    try {
+      const { code, text } = await httpsJsonRequest(
+        'GET',
+        `https://api.github.com/gists/${this.config.gistId.trim()}`,
+        this.config.token.trim(),
+        null
+      );
+      if (code < 200 || code >= 300) {
+        const err = friendlyHttpError(code, text);
+        this._emitStatus(`Error: ${err}`);
+        return { ok: false, error: err };
+      }
+      const gistJson = JSON.parse(text);
+      const fileObj = gistJson?.files?.[LOCAL_LIB_GIST_FILENAME];
+      if (!fileObj) {
+        return { ok: false, error: 'No Local Library pushed to this Gist yet. Push from your other device first!' };
+      }
+      let raw = fileObj.content || '';
+      if ((fileObj.truncated || !raw) && fileObj.raw_url) {
+        const r = await httpsJsonRequest('GET', fileObj.raw_url, this.config.token.trim(), null);
+        if (r.code >= 200 && r.code < 300) raw = r.text;
+      }
+      if (!raw) return { ok: true, message: 'Remote Local Library is empty' };
+      const remote = unwrapEnvelope(raw, this.config.passphrase);
+      const stats = this._applyRemoteLocalLibrary(remote);
+      this.onDataChanged();
+      const msg = `Synced Local Library from ${remote.deviceName || 'other device'} (${stats.updatedLocal} resumed • ${stats.cloudOnly} missing local files)`;
+      this._emitStatus(msg);
+      return { ok: true, message: msg, stats, state: this.getPublicState() };
+    } catch (e) {
+      this._emitStatus(`Sync error: ${e.message}`);
+      return { ok: false, error: e.message };
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
   async pushNow(silent = false) {
     if (!this.isConfigured()) return { ok: false, error: 'Set GitHub Token and Gist ID first' };
     if (this.isSyncing) return { ok: true, message: 'Already syncing' };
@@ -394,11 +619,16 @@ class GistSyncEngine {
     try {
       const payload = this._buildPayload();
       const envelope = wrapEnvelope(payload, this.config.passphrase);
+      const files = { [GIST_FILENAME]: { content: envelope } };
+      if (this.config.syncLibrary && (this.store.localLibrary?.series || []).length > 0) {
+        const libPayload = this._buildLocalLibraryPayload();
+        files[LOCAL_LIB_GIST_FILENAME] = { content: wrapEnvelope(libPayload, this.config.passphrase) };
+      }
       const { code, text } = await httpsJsonRequest(
         'PATCH',
         `https://api.github.com/gists/${this.config.gistId.trim()}`,
         this.config.token.trim(),
-        { files: { [GIST_FILENAME]: { content: envelope } } }
+        { files }
       );
       if (code < 200 || code >= 300) {
         const err = friendlyHttpError(code, text);
@@ -407,6 +637,10 @@ class GistSyncEngine {
       }
       this.config.lastPushAt = Date.now();
       this.config.lastSyncAt = this.config.lastPushAt;
+      if (files[LOCAL_LIB_GIST_FILENAME]) {
+        this.store.localLibrary.lastLibSyncAt = this.config.lastPushAt;
+        this.store.saveLocalLibrary(true);
+      }
       this._saveConfig();
       this._emitStatus(`Synced (${payload.tabs.length} tabs pushed)`);
       return { ok: true, message: `Pushed ${payload.tabs.length} tabs`, state: this.getPublicState() };
@@ -445,13 +679,33 @@ class GistSyncEngine {
       }
       if (!raw) return { ok: true, message: 'Remote Gist is empty' };
       const remote = unwrapEnvelope(raw, this.config.passphrase);
+      let libMerged = false;
+      if (this.config.syncLibrary && gistJson?.files?.[LOCAL_LIB_GIST_FILENAME]) {
+        try {
+          const libObj = gistJson.files[LOCAL_LIB_GIST_FILENAME];
+          let libRaw = libObj.content || '';
+          if ((libObj.truncated || !libRaw) && libObj.raw_url) {
+            const lr = await httpsJsonRequest('GET', libObj.raw_url, this.config.token.trim(), null);
+            if (lr.code >= 200 && lr.code < 300) libRaw = lr.text;
+          }
+          if (libRaw) {
+            const remoteLib = unwrapEnvelope(libRaw, this.config.passphrase);
+            if (force || remoteLib.deviceId !== this.config.deviceId) {
+              this._applyRemoteLocalLibrary(remoteLib);
+              libMerged = true;
+            }
+          }
+        } catch {}
+      }
       if (!force && remote.deviceId === this.config.deviceId) {
         this.config.lastSyncAt = Date.now();
         this._saveConfig();
-        return { ok: true, message: 'Up to date' };
+        if (libMerged) this.onDataChanged();
+        return { ok: true, message: libMerged ? 'Synced Local Library' : 'Up to date' };
       }
       if (!force && Number(remote.updatedAt || 0) <= Number(this.config.lastAppliedRemoteAt || 0)) {
-        return { ok: true, message: 'Up to date' };
+        if (libMerged) this.onDataChanged();
+        return { ok: true, message: libMerged ? 'Synced Local Library' : 'Up to date' };
       }
       this.suppressPushUntilMs = Date.now() + 3000;
       this._applyRemotePayload(remote);
@@ -470,4 +724,4 @@ class GistSyncEngine {
   }
 }
 
-module.exports = { GistSyncEngine, wrapEnvelope, unwrapEnvelope, GIST_FILENAME };
+module.exports = { GistSyncEngine, wrapEnvelope, unwrapEnvelope, GIST_FILENAME, LOCAL_LIB_GIST_FILENAME, normLibKey };

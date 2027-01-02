@@ -11,8 +11,8 @@ android {
         applicationId = "com.kuroshield.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.7"
+        versionCode = 14
+        versionName = "1.8.9"
 
         vectorDrawables {
             useSupportLibrary = true

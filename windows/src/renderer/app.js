@@ -201,10 +201,72 @@ function renderHome() {
   });
 }
 
+async function handleLocalLibGistAction(action) {
+  if (!state?.syncState?.configured) {
+    showToast('Set your GitHub Token & Gist ID first to sync Local Library!');
+    openSyncPanel();
+    return;
+  }
+  if (action === 'push') {
+    showToast('Pushing Local Library to GitHub Gist…');
+    const res = await window.kuroUI.syncPushLocalLibrary();
+    if (res && !res.ok && res.error) showToast(res.error);
+  } else {
+    showToast('Pulling Local Library from GitHub Gist…');
+    const res = await window.kuroUI.syncPullLocalLibrary();
+    if (res && !res.ok && res.error) showToast(res.error);
+  }
+}
+
+function openCloudSeriesModal(rs) {
+  openModal(`${rs.title} (Synced via Gist)`, (body) => {
+    const notice = document.createElement('div');
+    notice.style.cssText = 'font-size:12.5px;line-height:1.45;color:var(--text);background:rgba(20,184,166,0.12);border:1px solid rgba(20,184,166,0.35);border-radius:10px;padding:10px 12px;margin-bottom:10px';
+    const resumeInfo = rs.lastChapterTitle
+      ? `Last read on ${rs.fromDevice || 'other device'}: <strong>${rs.lastChapterTitle}</strong> (page ${(rs.lastPageIndex || 0) + 1}${rs.totalPages ? '/' + rs.totalPages : ''}).<br>`
+      : `Synced from <strong>${rs.fromDevice || 'other device'}</strong>.<br>`;
+    notice.innerHTML = `${resumeInfo}<span style="color:var(--muted)">Files aren't on this PC yet. GitHub Gist syncs your library index, chapter list, and exact page progress (encrypted) — it cannot store large CBZ/image archives. Copy the folder/CBZ files into your mapped folder once (USB, Quick Share, Syncthing, or Drive) and click <strong>↻ Rescan</strong> to match automatically!</span>`;
+    body.appendChild(notice);
+
+    const chapters = Array.isArray(rs.chapters) ? rs.chapters : [];
+    const h = document.createElement('div');
+    h.style.cssText = 'font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px';
+    h.textContent = `CHAPTERS ON ${(rs.fromDevice || 'OTHER DEVICE').toUpperCase()} (${rs.chapterCount || chapters.length})`;
+    body.appendChild(h);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'ch-list';
+    if (!chapters.length) {
+      const p = document.createElement('p');
+      p.style.cssText = 'color:var(--muted);font-size:12px;margin:6px 0';
+      p.textContent = 'No chapter list recorded yet.';
+      listEl.appendChild(p);
+    } else {
+      chapters.slice(0, 200).forEach((ch, idx) => {
+        const row = document.createElement('div');
+        row.className = 'ch-row';
+        row.style.cursor = 'default';
+        row.innerHTML = `<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${idx + 1}.  ${ch.title || ''}</span><span style="font-size:11px;color:var(--muted)">${ch.kind === 'archive' ? 'CBZ/ZIP' : `${ch.pageCount || 0} pg`}</span>`;
+        listEl.appendChild(row);
+      });
+    }
+    body.appendChild(listEl);
+
+    const btns = document.createElement('div');
+    btns.className = 'btn-row';
+    btns.style.marginTop = '10px';
+    btns.innerHTML = `<button id="csRescan" class="primary-btn">↻ Rescan Local Folders</button><button id="csClose" class="secondary-btn">Close</button>`;
+    btns.querySelector('#csRescan').onclick = () => { closeModal(); window.kuroUI.localLibRescan(); };
+    btns.querySelector('#csClose').onclick = closeModal;
+    body.appendChild(btns);
+  });
+}
+
 function renderLocalShelf() {
-  const lib = state?.localLibrary || { roots: [], series: [], progress: {} };
+  const lib = state?.localLibrary || { roots: [], series: [], progress: {}, remoteSeries: [] };
   const roots = lib.roots || [];
   const series = lib.series || [];
+  const remoteSeries = lib.remoteSeries || [];
   const progress = lib.progress || {};
   const empty = $('localShelfEmpty');
   const grid = $('localShelfGrid');
@@ -216,17 +278,18 @@ function renderLocalShelf() {
   btnRescan.style.display = hasRoots ? '' : 'none';
   btnManage.style.display = hasRoots ? '' : 'none';
 
-  if (!series.length) {
+  if (!series.length && !remoteSeries.length) {
     empty.classList.remove('hidden');
     grid.classList.add('hidden');
-    stats.textContent = hasRoots ? '(0 series found — try Rescan or Folders)' : '';
+    stats.textContent = hasRoots ? '(0 series found — try Rescan or ↓ Pull Gist)' : '';
     return;
   }
 
   empty.classList.add('hidden');
   grid.classList.remove('hidden');
   const totalCh = series.reduce((sum, s) => sum + (s.chapters?.length || 0), 0);
-  stats.textContent = `(${series.length} series • ${totalCh} chapters)`;
+  const cloudSuffix = remoteSeries.length ? ` • ${remoteSeries.length} cloud` : '';
+  stats.textContent = `(${series.length} series • ${totalCh} chapters${cloudSuffix})`;
   grid.innerHTML = '';
 
   series.forEach((s) => {
@@ -269,7 +332,9 @@ function renderLocalShelf() {
     title.textContent = s.title;
     const sub = document.createElement('div');
     sub.className = 'shelf-sub';
-    if (prog?.lastChapterTitle) {
+    if (prog?.syncedMissingChapterTitle && prog.syncedMissingChapterTitle !== prog.lastChapterTitle) {
+      sub.textContent = `☁ ${prog.syncedMissingChapterTitle} (copy file)`;
+    } else if (prog?.lastChapterTitle) {
       sub.textContent = prog.totalPages > 0
         ? `Resume: ${prog.lastChapterTitle} (${Math.min((prog.lastPageIndex || 0) + 1, prog.totalPages)}/${prog.totalPages})`
         : `Resume: ${prog.lastChapterTitle}`;
@@ -296,6 +361,41 @@ function renderLocalShelf() {
       window.kuroUI.localLibOpenSeriesDefault(s.key);
     };
 
+    grid.appendChild(card);
+  });
+
+  remoteSeries.forEach((rs) => {
+    const card = document.createElement('div');
+    card.className = 'shelf-card cloud-only';
+    card.title = `${rs.title} — Synced from ${rs.fromDevice || 'other device'} (copy files locally to read)`;
+    const coverWrap = document.createElement('div');
+    coverWrap.className = 'shelf-cover';
+    const fb = document.createElement('div');
+    fb.className = 'shelf-cover-fallback';
+    fb.textContent = (rs.title || 'M')[0].toUpperCase();
+    coverWrap.appendChild(fb);
+
+    const badge = document.createElement('span');
+    badge.className = 'shelf-badge cloud';
+    badge.textContent = `☁ ${rs.chapterCount || (rs.chapters?.length || 0)} ch`;
+    coverWrap.appendChild(badge);
+
+    const meta = document.createElement('div');
+    meta.className = 'shelf-meta';
+    const title = document.createElement('div');
+    title.className = 'shelf-title';
+    title.textContent = rs.title;
+    const sub = document.createElement('div');
+    sub.className = 'shelf-sub';
+    sub.textContent = rs.lastChapterTitle
+      ? `Synced: ${rs.lastChapterTitle} (copy file)`
+      : `From ${rs.fromDevice || 'other device'} (copy file)`;
+    meta.appendChild(title);
+    meta.appendChild(sub);
+
+    card.appendChild(coverWrap);
+    card.appendChild(meta);
+    card.onclick = () => openCloudSeriesModal(rs);
     grid.appendChild(card);
   });
 }
@@ -621,9 +721,12 @@ function openLibraryPanel() {
   openModal('Library — Local Shelf & Web Manga', (body) => {
     const btnRow = document.createElement('div');
     btnRow.className = 'btn-row';
+    btnRow.style.flexWrap = 'wrap';
     btnRow.innerHTML = `
       <button id="libAddRoot" class="primary-btn">+ Add Local Folder</button>
       <button id="libRescan" class="secondary-btn">↻ Rescan</button>
+      <button id="libPushGist" class="secondary-btn">↑ Push Gist</button>
+      <button id="libPullGist" class="secondary-btn">↓ Pull Gist</button>
       <button id="libTrackWeb" class="secondary-btn">＋ Track Web Page</button>
     `;
     body.appendChild(btnRow);
@@ -635,18 +738,27 @@ function openLibraryPanel() {
       await window.kuroUI.localLibRescan();
       setTimeout(openLibraryPanel, 150);
     };
+    btnRow.querySelector('#libPushGist').onclick = async () => {
+      await handleLocalLibGistAction('push');
+      setTimeout(openLibraryPanel, 200);
+    };
+    btnRow.querySelector('#libPullGist').onclick = async () => {
+      await handleLocalLibGistAction('pull');
+      setTimeout(openLibraryPanel, 200);
+    };
     btnRow.querySelector('#libTrackWeb').onclick = () => { window.kuroUI.trackCurrentManga(); closeModal(); };
 
     const localSeries = state?.localLibrary?.series || [];
+    const remoteSeries = state?.localLibrary?.remoteSeries || [];
     const hLocal = document.createElement('div');
     hLocal.style.cssText = 'font-size:12px;font-weight:700;color:var(--ember);margin:12px 0 6px';
-    hLocal.textContent = `LOCAL MAPPED SERIES (${localSeries.length})`;
+    hLocal.textContent = `LOCAL MAPPED SERIES (${localSeries.length}${remoteSeries.length ? ` • ${remoteSeries.length} synced cloud` : ''})`;
     body.appendChild(hLocal);
 
-    if (!localSeries.length) {
+    if (!localSeries.length && !remoteSeries.length) {
       const p = document.createElement('p');
       p.style.cssText = 'color:var(--muted);font-size:12px;margin:0 0 8px';
-      p.textContent = 'No local folder mapped yet. Click "+ Add Local Folder" to map your entire Manga/Manhwa library!';
+      p.textContent = 'No local folder mapped yet. Click "+ Add Local Folder" or "↓ Pull Gist" to sync your library!';
       body.appendChild(p);
     } else {
       localSeries.forEach((s) => {
@@ -666,6 +778,16 @@ function openLibraryPanel() {
           }
           openSeriesChapterPicker(s.key);
         };
+        body.appendChild(row);
+      });
+      remoteSeries.forEach((rs) => {
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        row.style.borderStyle = 'dashed';
+        row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub"></div></div><span style="font-size:11px;font-weight:700;color:#14B8A6;flex-shrink:0">☁ Synced</span>`;
+        row.querySelector('.list-row-title').textContent = rs.title;
+        row.querySelector('.list-row-sub').textContent = `${rs.chapterCount || (rs.chapters?.length || 0)} ch on ${rs.fromDevice || 'other device'}${rs.lastChapterTitle ? ` • Resume: ${rs.lastChapterTitle}` : ''} (copy file)`;
+        row.onclick = () => openCloudSeriesModal(rs);
         body.appendChild(row);
       });
     }
@@ -1627,6 +1749,8 @@ $('homeAddLib').onclick = () => window.kuroUI.localLibAddRoot();
 $('emptyAddLib').onclick = () => window.kuroUI.localLibAddRoot();
 $('btnAddLibInline').onclick = () => window.kuroUI.localLibAddRoot();
 $('btnRescanLib').onclick = () => window.kuroUI.localLibRescan();
+$('btnPushLibGist').onclick = () => handleLocalLibGistAction('push');
+$('btnPullLibGist').onclick = () => handleLocalLibGistAction('pull');
 $('btnManageLibRoots').onclick = openLocalRootsModal;
 $('homeOpenCbz').onclick = () => window.kuroUI.openLocalArchive();
 $('homeOpenFolder').onclick = () => window.kuroUI.openLocalFolder();

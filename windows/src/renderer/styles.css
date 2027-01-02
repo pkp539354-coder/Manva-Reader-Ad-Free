@@ -189,6 +189,8 @@ kbd { background: var(--elevated); border: 1px solid var(--border); color: var(-
 .shelf-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shelf-cover-fallback { font-size: 40px; font-weight: 800; color: rgba(255,255,255,0.22); }
 .shelf-badge { position: absolute; top: 6px; right: 6px; background: rgba(14,14,19,0.86); color: #fff; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 2px 6px; font-size: 10.5px; font-weight: 700; }
+.shelf-badge.cloud { background: rgba(20,184,166,0.92); border-color: rgba(255,255,255,0.28); color: #052e2b; }
+.shelf-card.cloud-only { border-style: dashed; border-color: rgba(20,184,166,0.55); opacity: 0.92; }
 .shelf-meta { padding: 8px 9px 9px; display: flex; flex-direction: column; gap: 2px; }
 .shelf-title { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

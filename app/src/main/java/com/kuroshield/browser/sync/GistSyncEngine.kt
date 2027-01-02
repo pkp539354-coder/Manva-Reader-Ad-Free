@@ -6,9 +6,13 @@ import android.os.Looper
 import android.util.Base64
 import com.kuroshield.browser.data.Bookmark
 import com.kuroshield.browser.data.BrowserTab
+import com.kuroshield.browser.data.LocalComic
 import com.kuroshield.browser.data.LocalStore
 import com.kuroshield.browser.data.MangaItem
 import com.kuroshield.browser.data.ReadingStatus
+import com.kuroshield.browser.data.RemoteLocalChapter
+import com.kuroshield.browser.data.RemoteLocalSeries
+import com.kuroshield.browser.reader.LocalComicEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +24,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -192,6 +197,243 @@ class GistSyncEngine(
         }
     }
 
+    private fun buildLocalLibraryPayload(): JSONObject {
+        val grouped = linkedMapOf<String, MutableList<LocalComic>>()
+        for (c in store.localComics.toList()) {
+            val sTitle = c.seriesTitle.ifBlank { c.title }.trim()
+            val nk = normLibKey(sTitle)
+            if (nk.isBlank()) continue
+            grouped.getOrPut(nk) { mutableListOf() }.add(c)
+        }
+        val seriesArr = JSONArray()
+        for ((nk, group) in grouped.entries.take(300)) {
+            val sorted = group.sortedWith { a, b -> LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
+            val rep = sorted.first()
+            val sTitle = rep.seriesTitle.ifBlank { rep.title }
+            val latest = sorted.maxByOrNull { it.lastReadAt }
+            val chArr = JSONArray()
+            sorted.take(500).forEach { ch ->
+                chArr.put(JSONObject().apply {
+                    put("normTitle", normLibKey(ch.title))
+                    put("title", ch.title)
+                    put("kind", if (ch.isFolder || ch.format.equals("FOLDER", true)) "folder" else "archive")
+                    put("pageCount", ch.pageCount)
+                })
+            }
+            seriesArr.put(JSONObject().apply {
+                put("normKey", nk)
+                put("title", sTitle)
+                put("chapterCount", sorted.size)
+                put("chapters", chArr)
+                put("lastChapterNorm", latest?.title?.let { normLibKey(it) }.orEmpty())
+                put("lastChapterTitle", latest?.title.orEmpty())
+                put("lastPageIndex", latest?.lastPageIndex ?: 0)
+                put("totalPages", latest?.pageCount ?: 0)
+                put("lastReadAt", latest?.lastReadAt ?: 0L)
+            })
+        }
+        return JSONObject().apply {
+            put("v", 1)
+            put("deviceId", config.deviceId)
+            put("deviceName", "Android")
+            put("updatedAt", System.currentTimeMillis())
+            put("series", seriesArr)
+        }
+    }
+
+    fun reconcileRemoteLocalSeries() {
+        val localKeys = store.localComics.map { normLibKey(it.seriesTitle.ifBlank { it.title }) }.toSet()
+        val removed = store.remoteLocalSeries.removeAll { it.normKey in localKeys }
+        if (removed) store.saveRemoteLocalSeries()
+    }
+
+    private fun findMatchingLocalChapter(chapters: List<LocalComic>, lastNorm: String, lastTitle: String): LocalComic? {
+        if (chapters.isEmpty()) return null
+        val needle = lastNorm.ifBlank { normLibKey(lastTitle) }
+        if (needle.isNotBlank()) {
+            chapters.firstOrNull { normLibKey(it.title) == needle }?.let { return it }
+        }
+        val num = extractChapterNum(lastTitle.ifBlank { lastNorm })
+        if (num.isNotBlank()) {
+            val matches = chapters.filter { extractChapterNum(it.title) == num }
+            if (matches.size == 1) return matches.first()
+        }
+        return null
+    }
+
+    private fun applyRemoteLocalLibrary(remote: JSONObject): Pair<Int, Int> {
+        val arr = remote.optJSONArray("series") ?: return 0 to 0
+        val localGrouped = linkedMapOf<String, MutableList<LocalComic>>()
+        for (c in store.localComics) {
+            val nk = normLibKey(c.seriesTitle.ifBlank { c.title })
+            if (nk.isNotBlank()) localGrouped.getOrPut(nk) { mutableListOf() }.add(c)
+        }
+
+        val cloudMap = linkedMapOf<String, RemoteLocalSeries>()
+        for (existing in store.remoteLocalSeries) {
+            if (existing.normKey.isNotBlank() && existing.normKey !in localGrouped) {
+                cloudMap[existing.normKey] = existing
+            }
+        }
+
+        var updatedLocal = 0
+        var localChanged = false
+        val fromDev = remote.optString("deviceName", "Other device")
+
+        for (i in 0 until arr.length()) {
+            val rs = arr.optJSONObject(i) ?: continue
+            val title = rs.optString("title")
+            if (title.isBlank()) continue
+            val nk = rs.optString("normKey").ifBlank { normLibKey(title) }
+            if (nk.isBlank()) continue
+            val remoteReadAt = rs.optLong("lastReadAt", 0L)
+            val lastChTitle = rs.optString("lastChapterTitle")
+            val lastChNorm = rs.optString("lastChapterNorm")
+            val remotePage = rs.optInt("lastPageIndex", 0).coerceAtLeast(0)
+            val remoteTotal = rs.optInt("totalPages", 0).coerceAtLeast(0)
+
+            val localChs = localGrouped[nk]
+            if (localChs != null) {
+                cloudMap.remove(nk)
+                val curLatest = localChs.maxOfOrNull { it.lastReadAt } ?: 0L
+                if (lastChTitle.isNotBlank() && remoteReadAt > curLatest) {
+                    val matched = findMatchingLocalChapter(localChs, lastChNorm, lastChTitle)
+                    if (matched != null) {
+                        matched.lastPageIndex = remotePage
+                        if (remoteTotal > 0 && matched.pageCount <= 0) matched.pageCount = remoteTotal
+                        matched.lastReadAt = remoteReadAt
+                        updatedLocal++
+                        localChanged = true
+                    }
+                }
+            } else {
+                val chList = mutableListOf<RemoteLocalChapter>()
+                rs.optJSONArray("chapters")?.let { chArr ->
+                    for (j in 0 until chArr.length()) {
+                        val co = chArr.optJSONObject(j) ?: continue
+                        val ct = co.optString("title")
+                        if (ct.isBlank()) continue
+                        chList.add(
+                            RemoteLocalChapter(
+                                normTitle = co.optString("normTitle"),
+                                title = ct,
+                                kind = co.optString("kind", "archive"),
+                                pageCount = co.optInt("pageCount", 0)
+                            )
+                        )
+                    }
+                }
+                val prev = cloudMap[nk]
+                if (prev == null || remoteReadAt >= prev.lastReadAt) {
+                    cloudMap[nk] = RemoteLocalSeries(
+                        normKey = nk,
+                        title = title,
+                        chapterCount = rs.optInt("chapterCount", chList.size),
+                        chapters = chList,
+                        lastChapterTitle = lastChTitle,
+                        lastPageIndex = remotePage,
+                        totalPages = remoteTotal,
+                        lastReadAt = remoteReadAt,
+                        fromDevice = fromDev
+                    )
+                }
+            }
+        }
+
+        if (localChanged) store.saveLocalComics()
+        store.remoteLocalSeries.clear()
+        store.remoteLocalSeries.addAll(
+            cloudMap.values.sortedWith { a, b -> LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
+        )
+        store.saveRemoteLocalSeries()
+        return updatedLocal to store.remoteLocalSeries.size
+    }
+
+    suspend fun pushLocalLibrary(silent: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.failure(IllegalStateException("Set GitHub Token and Gist ID in Sync first"))
+        if (isSyncing) return@withContext Result.success("Already syncing")
+        isSyncing = true
+        if (!silent) emitStatus("Pushing Local Library to Gist...")
+        try {
+            val payload = buildLocalLibraryPayload()
+            val envelope = wrapEnvelope(payload, config.passphrase)
+            val body = JSONObject().put(
+                "files",
+                JSONObject().put(LOCAL_LIB_GIST_FILENAME, JSONObject().put("content", envelope))
+            )
+            val (code, text) = httpRequest(
+                "PATCH",
+                "https://api.github.com/gists/${config.gistId.trim()}",
+                config.token.trim(),
+                body.toString()
+            )
+            if (code !in 200..299) {
+                val err = friendlyHttpError(code, text)
+                emitStatus("Error: $err")
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val sArr = payload.optJSONArray("series")
+            val sCount = sArr?.length() ?: 0
+            var chCount = 0
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) chCount += sArr.optJSONObject(i)?.optInt("chapterCount", 0) ?: 0
+            }
+            val msg = "Pushed Local Library ($sCount series • $chCount chapters)"
+            emitStatus(msg)
+            Result.success(msg)
+        } catch (e: Exception) {
+            val msg = e.message ?: "Network error"
+            emitStatus("Sync error: $msg")
+            Result.failure(e)
+        } finally {
+            isSyncing = false
+        }
+    }
+
+    suspend fun pullLocalLibrary(silent: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext Result.failure(IllegalStateException("Set GitHub Token and Gist ID in Sync first"))
+        if (isSyncing) return@withContext Result.success("Already syncing")
+        isSyncing = true
+        if (!silent) emitStatus("Pulling Local Library from Gist...")
+        try {
+            val (code, text) = httpRequest(
+                "GET",
+                "https://api.github.com/gists/${config.gistId.trim()}",
+                config.token.trim(),
+                null
+            )
+            if (code !in 200..299) {
+                val err = friendlyHttpError(code, text)
+                emitStatus("Error: $err")
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val gistJson = JSONObject(text)
+            val fileObj = gistJson.optJSONObject("files")?.optJSONObject(LOCAL_LIB_GIST_FILENAME)
+                ?: return@withContext Result.failure(IllegalStateException("No Local Library pushed to this Gist yet. Push from your PC first!"))
+            var rawContent = fileObj.optString("content", "")
+            if (fileObj.optBoolean("truncated", false) || rawContent.isBlank()) {
+                val rawUrl = fileObj.optString("raw_url", "")
+                if (rawUrl.isNotBlank()) {
+                    val (rc, rt) = httpRequest("GET", rawUrl, config.token.trim(), null)
+                    if (rc in 200..299) rawContent = rt
+                }
+            }
+            if (rawContent.isBlank()) return@withContext Result.success("Remote Local Library is empty")
+            val remote = unwrapEnvelope(rawContent, config.passphrase)
+            val (updatedLocal, cloudOnly) = applyRemoteLocalLibrary(remote)
+            mainHandler.post { onDataChanged?.invoke() }
+            val msg = "Synced Local Library from ${remote.optString("deviceName", "PC")} ($updatedLocal resumed • $cloudOnly missing local files)"
+            emitStatus(msg)
+            Result.success(msg)
+        } catch (e: Exception) {
+            val msg = e.message ?: "Network error"
+            emitStatus("Sync error: $msg")
+            Result.failure(e)
+        } finally {
+            isSyncing = false
+        }
+    }
+
     suspend fun pushNow(silent: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured()) return@withContext Result.failure(IllegalStateException("Set GitHub Token and Gist ID first"))
         if (isSyncing) return@withContext Result.success("Already syncing")
@@ -200,15 +442,12 @@ class GistSyncEngine(
         try {
             val payload = buildPayload()
             val envelope = wrapEnvelope(payload, config.passphrase)
-            val body = JSONObject().apply {
-                put(
-                    "files",
-                    JSONObject().put(
-                        GIST_FILENAME,
-                        JSONObject().put("content", envelope)
-                    )
-                )
+            val filesObj = JSONObject().put(GIST_FILENAME, JSONObject().put("content", envelope))
+            if (config.syncLibrary && store.localComics.isNotEmpty()) {
+                val libEnv = wrapEnvelope(buildLocalLibraryPayload(), config.passphrase)
+                filesObj.put(LOCAL_LIB_GIST_FILENAME, JSONObject().put("content", libEnv))
             }
+            val body = JSONObject().put("files", filesObj)
             val (code, text) = httpRequest(
                 "PATCH",
                 "https://api.github.com/gists/${config.gistId.trim()}",
@@ -270,16 +509,41 @@ class GistSyncEngine(
             }
 
             val remote = unwrapEnvelope(rawContent, config.passphrase)
+            var libMerged = false
+            if (config.syncLibrary) {
+                val libObj = gistJson.optJSONObject("files")?.optJSONObject(LOCAL_LIB_GIST_FILENAME)
+                if (libObj != null) {
+                    try {
+                        var libRaw = libObj.optString("content", "")
+                        if (libObj.optBoolean("truncated", false) || libRaw.isBlank()) {
+                            val lrUrl = libObj.optString("raw_url", "")
+                            if (lrUrl.isNotBlank()) {
+                                val (lc, lt) = httpRequest("GET", lrUrl, config.token.trim(), null)
+                                if (lc in 200..299) libRaw = lt
+                            }
+                        }
+                        if (libRaw.isNotBlank()) {
+                            val remoteLib = unwrapEnvelope(libRaw, config.passphrase)
+                            if (force || remoteLib.optString("deviceId", "") != config.deviceId) {
+                                applyRemoteLocalLibrary(remoteLib)
+                                libMerged = true
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
             val remoteDev = remote.optString("deviceId", "")
             val remoteTs = remote.optLong("updatedAt", 0L)
 
             if (!force && remoteDev == config.deviceId) {
                 config.lastSyncAt = System.currentTimeMillis()
                 saveConfig()
-                return@withContext Result.success("Up to date")
+                if (libMerged) mainHandler.post { onDataChanged?.invoke() }
+                return@withContext Result.success(if (libMerged) "Synced Local Library" else "Up to date")
             }
             if (!force && remoteTs <= config.lastAppliedRemoteAt) {
-                return@withContext Result.success("Up to date")
+                if (libMerged) mainHandler.post { onDataChanged?.invoke() }
+                return@withContext Result.success(if (libMerged) "Synced Local Library" else "Up to date")
             }
 
             suppressPushUntilMs = System.currentTimeMillis() + 3000L
@@ -589,7 +853,22 @@ class GistSyncEngine(
 
     companion object {
         const val GIST_FILENAME = "kuroshield_sync.json"
+        const val LOCAL_LIB_GIST_FILENAME = "kuroshield_local_library.json"
         private const val PBKDF2_ITER = 100_000
+        private val EXT_REGEX = Regex("\\.(cbz|zip|cbr|cbt|tar|epub|pdf)$", RegexOption.IGNORE_CASE)
+        private val SEP_REGEX = Regex("[_\\-.]+")
+        private val WS_REGEX = Regex("\\s+")
+        private val CH_NUM_REGEX = Regex("(?:ch(?:apter)?\\s*)?0*(\\d+(?:\\.\\d+)?)\\b", RegexOption.IGNORE_CASE)
+
+        fun normLibKey(str: String): String =
+            str.lowercase(Locale.US)
+                .replace(EXT_REGEX, "")
+                .replace(SEP_REGEX, " ")
+                .replace(WS_REGEX, " ")
+                .trim()
+
+        fun extractChapterNum(str: String): String =
+            CH_NUM_REGEX.find(normLibKey(str))?.groupValues?.getOrNull(1).orEmpty()
 
         fun wrapEnvelope(payload: JSONObject, passphrase: String): String {
             if (passphrase.isBlank()) {

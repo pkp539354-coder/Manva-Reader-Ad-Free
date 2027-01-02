@@ -182,6 +182,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             Toast.makeText(this, "Mapping library folder...", Toast.LENGTH_SHORT).show()
             lifecycleScope.launch {
                 val res = app.localComicEngine.mapLibraryFolder(uri)
+                app.syncEngine.reconcileRemoteLocalSeries()
                 localShelfRefreshCallback?.invoke()
                 if (res.error != null) {
                     Toast.makeText(this@MainActivity, res.error, Toast.LENGTH_LONG).show()
@@ -249,7 +250,10 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             }
         }
         app.syncEngine.onDataChanged = {
-            if (!isFinishing && !isDestroyed) refreshHomeDashboard()
+            if (!isFinishing && !isDestroyed) {
+                refreshHomeDashboard()
+                localShelfRefreshCallback?.invoke()
+            }
         }
 
         setupInsetsAndSystemBars()
@@ -1777,6 +1781,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 Toast.makeText(this, "Rescanning mapped folders...", Toast.LENGTH_SHORT).show()
                 lifecycleScope.launch {
                     val res = app.localComicEngine.rescanAllLibraryFolders()
+                    app.syncEngine.reconcileRemoteLocalSeries()
                     onChanged()
                     Toast.makeText(
                         this@MainActivity,
@@ -1789,12 +1794,79 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
             .show()
     }
 
+    private fun handleLocalLibGistSync(isPush: Boolean, onChanged: () -> Unit) {
+        if (!app.syncEngine.isConfigured()) {
+            Toast.makeText(this, "Set your GitHub Token & Gist ID in Sync first!", Toast.LENGTH_LONG).show()
+            showSyncDialog()
+            return
+        }
+        Toast.makeText(
+            this,
+            if (isPush) "Pushing Local Library to Gist..." else "Pulling Local Library from Gist...",
+            Toast.LENGTH_SHORT
+        ).show()
+        lifecycleScope.launch {
+            val res = if (isPush) app.syncEngine.pushLocalLibrary(silent = false)
+            else app.syncEngine.pullLocalLibrary(silent = false)
+            res.onSuccess { msg ->
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                onChanged()
+            }.onFailure { err ->
+                Toast.makeText(this@MainActivity, err.message ?: "Sync failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showRemoteLocalSeriesDialog(rs: com.kuroshield.browser.data.RemoteLocalSeries, onChanged: () -> Unit) {
+        val resumeLine = if (rs.lastChapterTitle.isNotBlank()) {
+            val pgInfo = if (rs.totalPages > 0) " (page ${rs.lastPageIndex + 1}/${rs.totalPages})" else " (page ${rs.lastPageIndex + 1})"
+            "Last read on ${rs.fromDevice}: ${rs.lastChapterTitle}$pgInfo\n\n"
+        } else {
+            "Synced from ${rs.fromDevice}\n\n"
+        }
+        val chPreview = if (rs.chapters.isNotEmpty()) {
+            val lines = rs.chapters.take(15).mapIndexed { i, ch -> "${i + 1}. ${ch.title}" }.joinToString("\n")
+            val more = if (rs.chapters.size > 15) "\n…and ${rs.chapters.size - 15} more" else ""
+            "\nChapters (${rs.chapterCount}):\n$lines$more"
+        } else ""
+        AlertDialog.Builder(this)
+            .setTitle("☁ ${rs.title}")
+            .setMessage(
+                "${resumeLine}Files aren't on this phone yet. GitHub Gist syncs your library index, chapter list, and exact page progress (encrypted) — it cannot store large CBZ/image archives.\n\nCopy the same series folder or CBZ files into your mapped folder once (USB, Quick Share, Syncthing, or Drive) and tap Rescan to match automatically.$chPreview"
+            )
+            .setPositiveButton("↻ Rescan Folders") { _, _ ->
+                if (store.localLibraryRoots.isEmpty()) {
+                    pickLibraryRootFolder.launch(null)
+                } else {
+                    lifecycleScope.launch {
+                        val res = app.localComicEngine.rescanAllLibraryFolders()
+                        app.syncEngine.reconcileRemoteLocalSeries()
+                        onChanged()
+                        Toast.makeText(
+                            this@MainActivity,
+                            res.error ?: "Added ${res.addedCount} new • ${res.totalSeries} series",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .setNeutralButton("Dismiss") { _, _ ->
+                store.remoteLocalSeries.removeAll { it.normKey == rs.normKey }
+                store.saveRemoteLocalSeries()
+                onChanged()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun promptImportLocalComic(onChanged: () -> Unit = { localShelfRefreshCallback?.invoke() }) {
         val options = mutableListOf(
             "Map Whole Library Folder (Auto-Scan Series)",
             "Open Comic File (CBZ / ZIP / CBR / CBT / EPUB / PDF)",
             "Open Single Image Folder (Natural-Sorted)",
-            "Select Multiple Images"
+            "Select Multiple Images",
+            "↑ Push Local Library to Gist",
+            "↓ Pull Local Library from Gist"
         )
         if (store.localLibraryRoots.isNotEmpty()) {
             options.add("Rescan Mapped Library Folders")
@@ -1808,10 +1880,13 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     1 -> pickLocalComicFile.launch(arrayOf("*/*"))
                     2 -> pickLocalComicFolder.launch(null)
                     3 -> pickLocalComicImages.launch(arrayOf("image/*"))
-                    4 -> {
+                    4 -> handleLocalLibGistSync(isPush = true, onChanged = onChanged)
+                    5 -> handleLocalLibGistSync(isPush = false, onChanged = onChanged)
+                    6 -> {
                         Toast.makeText(this, "Rescanning library...", Toast.LENGTH_SHORT).show()
                         lifecycleScope.launch {
                             val res = app.localComicEngine.rescanAllLibraryFolders()
+                            app.syncEngine.reconcileRemoteLocalSeries()
                             onChanged()
                             Toast.makeText(
                                 this@MainActivity,
@@ -1820,7 +1895,7 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                             ).show()
                         }
                     }
-                    5 -> showMappedFoldersDialog(onChanged)
+                    7 -> showMappedFoldersDialog(onChanged)
                 }
             }
             .show()
@@ -1838,11 +1913,15 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         val etSearch = v.findViewById<EditText>(R.id.etModalSearch)
         etSearch.visibility = View.VISIBLE
         etSearch.hint = "Search series, CBZ, CBR, EPUB, PDF, folders..."
+        val chipScroll = v.findViewById<View>(R.id.chipScroll)
+        chipScroll.visibility = View.VISIBLE
+        val chipRow = v.findViewById<LinearLayout>(R.id.chipRow)
         val rv = v.findViewById<RecyclerView>(R.id.rvModalList)
         val tvEmpty = v.findViewById<TextView>(R.id.tvModalEmpty)
 
         var q = ""
         lateinit var adapter: LocalComicAdapter
+        val cloudByKey = linkedMapOf<String, com.kuroshield.browser.data.RemoteLocalSeries>()
 
         fun openEntry(comic: LocalComic, fromStart: Boolean) {
             dialog.dismiss()
@@ -1881,9 +1960,55 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                 .show()
         }
 
-        fun refresh() {
+        lateinit var refreshFn: () -> Unit
+        fun rebuildActionChips() {
+            chipRow.removeAllViews()
+            val specs = mutableListOf<Pair<String, () -> Unit>>(
+                "↑ Push Gist" to { handleLocalLibGistSync(isPush = true) { refreshFn() } },
+                "↓ Pull Gist" to { handleLocalLibGistSync(isPush = false) { refreshFn() } }
+            )
+            if (store.localLibraryRoots.isNotEmpty()) {
+                specs.add("↻ Rescan" to {
+                    Toast.makeText(this, "Rescanning library...", Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch {
+                        val res = app.localComicEngine.rescanAllLibraryFolders()
+                        app.syncEngine.reconcileRemoteLocalSeries()
+                        refreshFn()
+                        Toast.makeText(
+                            this@MainActivity,
+                            res.error ?: "Added ${res.addedCount} new • ${res.totalSeries} series",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                })
+                specs.add("Folders (${store.localLibraryRoots.size})" to { showMappedFoldersDialog { refreshFn() } })
+            }
+            specs.forEach { (label, onClick) ->
+                val isGist = label.contains("Gist")
+                val tv = TextView(this).apply {
+                    text = label
+                    textSize = 12f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(getColor(if (isGist) R.color.accent_green else R.color.text_primary))
+                    setBackgroundResource(if (isGist) R.drawable.bg_chip_active else R.drawable.bg_chip_inactive)
+                    setTextColor(if (isGist) Color.WHITE else getColor(R.color.text_primary))
+                    setPadding(32, 14, 32, 14)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = 14 }
+                    setOnClickListener { onClick() }
+                }
+                chipRow.addView(tv)
+            }
+        }
+
+        refreshFn = {
+            rebuildActionChips()
             val rootCount = store.localLibraryRoots.size
-            tvTitle.text = if (rootCount > 0) "Local Library ($rootCount folder${if (rootCount > 1) "s" else ""})" else "Local Reader"
+            val cloudCount = store.remoteLocalSeries.size
+            val suffix = if (cloudCount > 0) " • $cloudCount cloud" else ""
+            tvTitle.text = if (rootCount > 0) "Local Library ($rootCount folder${if (rootCount > 1) "s" else ""}$suffix)" else "Local Reader"
             val filtered = store.localComics.filter {
                 q.isBlank() || it.title.contains(q, true) || it.seriesTitle.contains(q, true) || it.format.contains(q, true)
             }
@@ -1904,32 +2029,71 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                     val sorted = group.sortedWith { a, b -> com.kuroshield.browser.reader.LocalComicEngine.NaturalOrder.compare(a.title, b.title) }
                     sorted.maxByOrNull { it.lastReadAt }?.takeIf { it.lastReadAt > 0L } ?: sorted.first()
                 }
-            }.sortedByDescending { it.lastReadAt }
+            }.sortedByDescending { it.lastReadAt }.toMutableList()
+
+            cloudByKey.clear()
+            store.remoteLocalSeries.filter {
+                q.isBlank() || it.title.contains(q, true) || it.lastChapterTitle.contains(q, true)
+            }.forEach { rs ->
+                val uri = "cloud://${rs.normKey}"
+                cloudByKey[uri] = rs
+                displayList.add(
+                    LocalComic(
+                        id = "cloud_${rs.normKey}",
+                        title = rs.lastChapterTitle.ifBlank { rs.title },
+                        uriString = uri,
+                        format = "CLOUD",
+                        pageCount = rs.chapterCount,
+                        lastPageIndex = rs.lastPageIndex,
+                        seriesTitle = rs.title,
+                        rootFolderUri = rs.fromDevice,
+                        lastReadAt = rs.lastReadAt
+                    )
+                )
+            }
+
             adapter.submit(displayList)
             tvEmpty.visibility = if (displayList.isEmpty()) View.VISIBLE else View.GONE
             rv.visibility = if (displayList.isEmpty()) View.GONE else View.VISIBLE
-            tvEmpty.text = "No local comics yet.\nTap '+ Folder / File' → 'Map Whole Library Folder' to add your whole Manga/Manhwa library at once!\n\nAlso supports CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF & image folders."
+            tvEmpty.text = "No local comics yet.\nTap '+ Folder / File' → 'Map Whole Library Folder' or tap '↓ Pull Gist' to sync your library index & reading progress from PC!\n\nSupports CBZ, ZIP, CBR (RAR4), CBT/TAR, EPUB, PDF & image folders."
         }
-        localShelfRefreshCallback = { runOnUiThread { refresh() } }
+        localShelfRefreshCallback = { runOnUiThread { refreshFn() } }
         dialog.setOnDismissListener { localShelfRefreshCallback = null }
 
         adapter = LocalComicAdapter(
             onClick = { comic ->
+                if (comic.format == "CLOUD") {
+                    cloudByKey[comic.uriString]?.let { showRemoteLocalSeriesDialog(it) { refreshFn() } }
+                    return@LocalComicAdapter
+                }
                 val chs = app.localComicEngine.chaptersForSeries(comic)
                 if (chs.size > 1) openSeriesPicker(comic) else openEntry(comic, fromStart = false)
             },
             onDelete = { comic ->
+                if (comic.format == "CLOUD") {
+                    val rs = cloudByKey[comic.uriString]
+                    if (rs != null) {
+                        store.remoteLocalSeries.removeAll { it.normKey == rs.normKey }
+                        store.saveRemoteLocalSeries()
+                        refreshFn()
+                    }
+                    return@LocalComicAdapter
+                }
                 AlertDialog.Builder(this)
                     .setTitle("Remove from Shelf?")
                     .setMessage("Remove \"${comic.title}\" from KuroShield Local Reader? (Your original file won't be deleted unless it was imported from a temporary Open-With link.)")
                     .setPositiveButton("Remove") { _, _ ->
                         app.localComicEngine.deleteComic(comic)
-                        refresh()
+                        refreshFn()
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
             },
             onLongClick = { comic ->
+                if (comic.format == "CLOUD") {
+                    cloudByKey[comic.uriString]?.let { showRemoteLocalSeriesDialog(it) { refreshFn() } }
+                    return@LocalComicAdapter
+                }
                 val chs = app.localComicEngine.chaptersForSeries(comic)
                 val opts = mutableListOf("Resume Reading", "Start from Page 1", "Reset Progress", "Remove from Shelf")
                 if (chs.size > 1) opts.add(0, "Pick Chapter (${chs.size})")
@@ -1944,11 +2108,11 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
                             which == offset + 2 -> {
                                 comic.lastPageIndex = 0
                                 store.saveLocalComics()
-                                refresh()
+                                refreshFn()
                             }
                             which == offset + 3 -> {
                                 app.localComicEngine.deleteComic(comic)
-                                refresh()
+                                refreshFn()
                             }
                         }
                     }.show()
@@ -1956,17 +2120,17 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         )
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
-        refresh()
+        refreshFn()
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun afterTextChanged(s: Editable?) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 q = s?.toString().orEmpty()
-                refresh()
+                refreshFn()
             }
         })
-        btnImport.setOnClickListener { promptImportLocalComic { refresh() } }
+        btnImport.setOnClickListener { promptImportLocalComic { refreshFn() } }
         dialog.show()
     }
 
@@ -2800,6 +2964,23 @@ class MainActivity : AppCompatActivity(), BrowserCallbacks {
         override fun getItemCount() = items.size
         override fun onBindViewHolder(holder: VH, position: Int) {
             val c = items[position]
+            if (c.format == "CLOUD") {
+                holder.title.text = "☁ ${c.seriesTitle} (${c.pageCount} ch)"
+                holder.chapter.setTextColor(getColor(R.color.accent_green))
+                holder.chapter.text = if (c.title.isNotBlank() && c.title != c.seriesTitle) {
+                    "Synced: ${c.title} • p.${c.lastPageIndex + 1} (copy file)"
+                } else {
+                    "Synced from ${c.rootFolderUri.ifBlank { "other device" }} (copy file)"
+                }
+                holder.meta.text = "Gist Sync • Tap for chapters & instructions"
+                holder.fav.visibility = View.GONE
+                holder.cover.setImageDrawable(null)
+                holder.cover.tag = ""
+                holder.itemView.setOnClickListener { onClick(c) }
+                holder.itemView.setOnLongClickListener { onLongClick(c); true }
+                holder.del.setOnClickListener { onDelete(c) }
+                return
+            }
             val seriesChs = app.localComicEngine.chaptersForSeries(c)
             if (seriesChs.size > 1 && c.seriesTitle.isNotBlank()) {
                 holder.title.text = "${c.seriesTitle} (${seriesChs.size} ch)"
