@@ -73,8 +73,8 @@
           <p>Brave-style ad-free browser + magnifying glass, live image adjustments, double-page spread, local CBZ/ZIP reader, editable shortcuts &amp; encrypted Android↔PC tab sync.</p>
         </div>
         <div class="hero-actions">
-          <button id="homeOpenCbz" class="primary-btn">Open CBZ / ZIP</button>
-          <button id="homeOpenFolder" class="secondary-btn">Open Image Folder</button>
+          <button id="homeAddLib" class="primary-btn">+ Add Library Folder</button>
+          <button id="homeOpenCbz" class="secondary-btn">Open Single CBZ</button>
         </div>
       </div>
 
@@ -96,6 +96,29 @@
         <span><kbd>F11 / Esc</kbd> Exit Fullscreen</span>
         <span><kbd>F1</kbd> Edit Shortcuts</span>
       </div>
+
+      <!-- Mapped Local Library (YACReader / Koodo Reader Style!) -->
+      <section id="localLibrarySection">
+        <div class="sec-head">
+          <h2>📚 Local Library <span id="localLibStats" class="muted" style="font-size:12px;font-weight:500"></span></h2>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="btnManageLibRoots" class="link-btn" style="display:none">Folders</button>
+            <button id="btnRescanLib" class="link-btn" style="display:none">↻ Rescan</button>
+            <button id="btnAddLibInline" class="link-btn">+ Add Folder</button>
+          </div>
+        </div>
+        <div id="localShelfEmpty" class="shelf-empty">
+          <div>
+            <strong>Map your whole Manga / Manhwa folder once</strong>
+            <div class="muted" style="font-size:12px;margin-top:3px">Like YACReader / Koodo Reader — pick a folder (e.g. <code>D:\Manga</code>) and all your series, CBZ/ZIP archives, and image chapters show up right here on Home.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-shrink:0">
+            <button id="emptyAddLib" class="primary-btn">+ Map Library Folder</button>
+            <button id="homeOpenFolder" class="secondary-btn">Open One Folder</button>
+          </div>
+        </div>
+        <div id="localShelfGrid" class="local-shelf-grid hidden"></div>
+      </section>
 
       <!-- Continue Reading -->
       <section id="continueSection" class="hidden">
@@ -141,6 +164,8 @@
   <div id="readerOverlay" class="hidden">
     <div id="readerTop">
       <button id="rdClose" class="icon-btn">← Exit</button>
+      <button id="rdHome" class="secondary-btn" title="Go to Home Library" style="padding:5px 10px;font-size:12px">⌂ Library</button>
+      <button id="rdChapters" class="secondary-btn hidden" title="Pick Chapter" style="padding:5px 10px;font-size:12px">☰ Chapters</button>
       <div class="rd-titles">
         <div id="rdMangaTitle">Manga</div>
         <div id="rdChapterTitle">Chapter</div>
@@ -162,7 +187,7 @@
       <span id="rdPageInfo">1 / 1</span>
       <input id="rdSlider" type="range" min="0" max="0" value="0" />
       <button id="rdNextPage" class="icon-btn">▶</button>
-      <button id="rdNextCh" class="secondary-btn">Next Ch. ›</button>
+      <button id="rdNextCh" class="primary-btn">Next Ch. ›</button>
     </div>
     <!-- Loupe for Reader Mode -->
     <div id="rdLoupeEl" class="hidden">

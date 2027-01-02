@@ -117,7 +117,7 @@ kbd { background: var(--elevated); border: 1px solid var(--border); color: var(-
 .quick-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---- Modals ---- */
-#modalBackdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.68); display: grid; place-items: center; backdrop-filter: blur(4px); }
+#modalBackdrop { position: fixed; inset: 0; z-index: 260; background: rgba(0,0,0,0.68); display: grid; place-items: center; backdrop-filter: blur(4px); }
 .modal-card { width: min(560px, 92vw); max-height: 84vh; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.75); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
@@ -164,5 +164,26 @@ kbd { background: var(--elevated); border: 1px solid var(--border); color: var(-
 #rdLoupeEl { position: fixed; pointer-events: none; z-index: 250; overflow: hidden; border: 2.5px solid var(--ember); box-shadow: 0 12px 36px rgba(0,0,0,0.8); background: #0e0e13; }
 #rdLoupeImg { position: absolute; max-width: none; max-height: none; }
 #rdLoupeBadge { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: rgba(14,14,19,0.86); color: #fff; font: bold 11px system-ui; padding: 2px 8px; border-radius: 10px; }
+
+/* ---- Mapped Local Library Shelf (YACReader / Koodo Reader Style) ---- */
+.shelf-empty { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 16px 18px; border-radius: 12px; background: var(--surface); border: 1px dashed rgba(255,255,255,0.16); }
+.local-shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 12px; }
+.shelf-card { display: flex; flex-direction: column; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; cursor: pointer; transition: transform .14s ease, border-color .14s ease; }
+.shelf-card:hover { transform: translateY(-2px); border-color: var(--ember); }
+.shelf-cover { position: relative; aspect-ratio: 2 / 3; background: linear-gradient(145deg, #222230, #15151d); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.shelf-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shelf-cover-fallback { font-size: 40px; font-weight: 800; color: rgba(255,255,255,0.22); }
+.shelf-badge { position: absolute; top: 6px; right: 6px; background: rgba(14,14,19,0.86); color: #fff; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 2px 6px; font-size: 10.5px; font-weight: 700; }
+.shelf-meta { padding: 8px 9px 9px; display: flex; flex-direction: column; gap: 2px; }
+.shelf-title { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chapter-end-nav { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 920px; padding: 26px 16px 46px; margin: 14px auto 0; border-top: 1px solid rgba(255,255,255,0.12); }
+
+.ch-picker-head { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
+.ch-picker-cover { width: 64px; height: 92px; border-radius: 8px; object-fit: cover; background: var(--elevated); flex-shrink: 0; }
+.ch-list { display: flex; flex-direction: column; gap: 5px; max-height: 50vh; overflow-y: auto; margin-top: 8px; }
+.ch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--elevated); border: 1px solid transparent; cursor: pointer; font-size: 12.5px; }
+.ch-row:hover { border-color: var(--ember); }
+.ch-row.current { border-color: var(--teal); background: rgba(20,184,166,0.12); }
 
 #toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); z-index: 300; background: rgba(23,23,31,0.95); color: #fff; border: 1px solid var(--border); padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 600; box-shadow: 0 10px 26px rgba(0,0,0,0.6); pointer-events: none; }

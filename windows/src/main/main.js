@@ -5,7 +5,8 @@ const crypto = require('crypto');
 const { LocalStore, HOME_URL } = require('./store');
 const { AdBlockEngine } = require('./adblock');
 const { GistSyncEngine } = require('./syncEngine');
-const { openLocalArchive, openLocalFolder } = require('./comicArchive');
+const { openLocalArchive, openLocalFolder, openLocalChapter } = require('./comicArchive');
+const { scanLocalLibrary } = require('./localLibrary');
 
 // Safe GPU / sandbox flags for Windows 10/11 portable & unsigned builds
 app.commandLine.appendSwitch('disable-gpu-sandbox');
@@ -122,6 +123,7 @@ function buildState() {
     settings: store.settings,
     bookmarks: store.bookmarks,
     library: store.library,
+    localLibrary: store.localLibrary,
     history: store.history.slice(0, 150),
     closedTabsCount: store.closedTabs.length,
     ruleCount: adBlock.ruleCount,
@@ -750,6 +752,126 @@ function setupIpc() {
       sendUI('reader:open', chapter);
       return { ok: true };
     } catch (e) { sendUI('toast', e.message); return { ok: false, error: e.message }; }
+  });
+
+  const runLocalLibraryScan = () => {
+    const scanned = scanLocalLibrary(store.localLibrary.roots, store.localCoversDir);
+    store.localLibrary.series = scanned.series;
+    store.localLibrary.scannedAt = scanned.scannedAt;
+    store.saveLocalLibrary(true);
+    scheduleEmitState(true);
+    return scanned;
+  };
+
+  const openMappedChapter = (seriesKey, chapterPath) => {
+    const s = (store.localLibrary.series || []).find(x => x.key === seriesKey);
+    if (!s || !Array.isArray(s.chapters) || !s.chapters.length) {
+      throw new Error('Series not found in Local Library. Try clicking Rescan.');
+    }
+    const idx = s.chapters.findIndex(c => c.path === chapterPath);
+    if (idx < 0) throw new Error('Chapter not found. Try clicking Rescan.');
+    const ch = s.chapters[idx];
+    const prev = idx > 0 ? s.chapters[idx - 1] : null;
+    const next = idx < s.chapters.length - 1 ? s.chapters[idx + 1] : null;
+    const prog = store.localLibrary.progress?.[seriesKey];
+    const initialPageIndex = (prog && prog.lastChapterPath === ch.path) ? (prog.lastPageIndex || 0) : 0;
+
+    const payload = openLocalChapter(ch.path, ch.kind, {
+      seriesKey: s.key,
+      seriesTitle: s.title,
+      chapterTitle: `${ch.title}  (${idx + 1} / ${s.chapters.length})`,
+      chapterIndex: idx,
+      totalChapters: s.chapters.length,
+      prevChapter: prev ? { seriesKey: s.key, path: prev.path, title: prev.title, kind: prev.kind } : null,
+      nextChapter: next ? { seriesKey: s.key, path: next.path, title: next.title, kind: next.kind } : null,
+      initialPageIndex
+    });
+
+    // Record as current default chapter for this series immediately
+    if (!store.localLibrary.progress) store.localLibrary.progress = {};
+    const prevSeriesProg = store.localLibrary.progress[seriesKey] || {};
+    store.localLibrary.progress[seriesKey] = {
+      ...prevSeriesProg,
+      lastChapterPath: ch.path,
+      lastChapterTitle: ch.title,
+      lastPageIndex: Math.min(initialPageIndex, Math.max(0, payload.imageUrls.length - 1)),
+      totalPages: payload.imageUrls.length,
+      lastReadAt: Date.now()
+    };
+    store.saveLocalLibrary(true);
+
+    overlayActive = true;
+    layoutActiveView();
+    sendUI('reader:open', payload);
+    scheduleEmitState(true);
+    return { ok: true };
+  };
+
+  ipcMain.handle('localLib:addRoot', async () => {
+    const res = await dialog.showOpenDialog(mainWin, {
+      title: 'Map Manga / Manhwa Library Folder (YACReader / Koodo Style)',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false };
+    const chosen = path.resolve(res.filePaths[0]);
+    if (!store.localLibrary.roots.some(r => path.resolve(r).toLowerCase() === chosen.toLowerCase())) {
+      store.localLibrary.roots.push(chosen);
+    }
+    const scanned = runLocalLibraryScan();
+    sendUI('toast', `Library mapped! Found ${scanned.seriesCount} series (${scanned.chapterCount} chapters)`);
+    return { ok: true, scanned };
+  });
+
+  ipcMain.handle('localLib:removeRoot', (_e, rootPath) => {
+    const target = path.resolve(String(rootPath || '')).toLowerCase();
+    store.localLibrary.roots = store.localLibrary.roots.filter(r => path.resolve(r).toLowerCase() !== target);
+    const scanned = runLocalLibraryScan();
+    sendUI('toast', 'Library folder unmapped (your files were NOT deleted)');
+    return { ok: true, scanned };
+  });
+
+  ipcMain.handle('localLib:rescan', () => {
+    const scanned = runLocalLibraryScan();
+    sendUI('toast', `Rescanned: ${scanned.seriesCount} series (${scanned.chapterCount} chapters)`);
+    return { ok: true, scanned };
+  });
+
+  ipcMain.handle('localLib:openChapter', (_e, { seriesKey, chapterPath }) => {
+    try {
+      return openMappedChapter(seriesKey, chapterPath);
+    } catch (e) {
+      sendUI('toast', e.message);
+      return { ok: false, error: e.message };
+    }
+  });
+
+  ipcMain.handle('localLib:openSeriesDefault', (_e, seriesKey) => {
+    try {
+      const s = (store.localLibrary.series || []).find(x => x.key === seriesKey);
+      if (!s || !s.chapters?.length) throw new Error('Series not found. Try clicking Rescan.');
+      const prog = store.localLibrary.progress?.[seriesKey];
+      const match = prog?.lastChapterPath && s.chapters.find(c => c.path === prog.lastChapterPath);
+      const target = match || s.chapters[0];
+      return openMappedChapter(seriesKey, target.path);
+    } catch (e) {
+      sendUI('toast', e.message);
+      return { ok: false, error: e.message };
+    }
+  });
+
+  ipcMain.handle('localLib:saveProgress', (_e, { seriesKey, chapterPath, chapterTitle, pageIndex, totalPages }) => {
+    if (!seriesKey || !chapterPath) return { ok: false };
+    if (!store.localLibrary.progress) store.localLibrary.progress = {};
+    store.localLibrary.progress[seriesKey] = {
+      ...(store.localLibrary.progress[seriesKey] || {}),
+      lastChapterPath: chapterPath,
+      lastChapterTitle: chapterTitle || store.localLibrary.progress[seriesKey]?.lastChapterTitle || '',
+      lastPageIndex: Math.max(0, Number(pageIndex) || 0),
+      totalPages: Math.max(0, Number(totalPages) || 0),
+      lastReadAt: Date.now()
+    };
+    store.saveLocalLibrary(false);
+    return { ok: true };
   });
 
   ipcMain.handle('bookmark:toggle', (_e, { title, url }) => {

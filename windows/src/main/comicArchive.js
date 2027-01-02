@@ -14,19 +14,31 @@ function toFileUrl(filePath) {
   return normalized.startsWith('/') ? `file://${encodeURI(normalized)}` : `file:///${encodeURI(normalized)}`;
 }
 
+let lastExtractDir = '';
+
+function cleanupPrevTemp() {
+  if (!lastExtractDir) return;
+  try {
+    fs.rmSync(lastExtractDir, { recursive: true, force: true });
+  } catch {}
+  lastExtractDir = '';
+}
+
 /**
  * YACReader bonus: open local .cbz / .zip comic archives or image folders
  * right inside the same KuroShield reader with loupe zoom, filters, and double-page spread!
  */
-function openLocalArchive(filePath) {
+function openLocalArchive(filePath, extra = {}) {
   const ext = path.extname(filePath).toLowerCase();
   const baseName = path.basename(filePath, ext);
   if (ext !== '.cbz' && ext !== '.zip') {
     throw new Error('Only .cbz and .zip comic archives are supported directly (or choose an Image Folder).');
   }
+  cleanupPrevTemp();
   const zip = new AdmZip(filePath);
   const extractDir = path.join(os.tmpdir(), 'kuroshield_comic_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
   fs.mkdirSync(extractDir, { recursive: true });
+  lastExtractDir = extractDir;
 
   const entries = zip.getEntries()
     .filter(e => !e.isDirectory && IMAGE_EXTS.has(path.extname(e.entryName).toLowerCase()) && !e.entryName.includes('__MACOSX'))
@@ -44,17 +56,24 @@ function openLocalArchive(filePath) {
 
   return {
     sourceUrl: toFileUrl(filePath),
-    mangaTitle: baseName,
-    chapterTitle: `${baseName} (Local Archive • ${imageUrls.length} pages)`,
+    chapterPath: filePath,
+    mangaTitle: extra.seriesTitle || baseName,
+    chapterTitle: extra.chapterTitle || `${baseName} (${imageUrls.length} pages)`,
     coverUrl: imageUrls[0],
     imageUrls,
     prevChapterUrl: '',
     nextChapterUrl: '',
+    prevChapter: extra.prevChapter || null,
+    nextChapter: extra.nextChapter || null,
+    seriesKey: extra.seriesKey || '',
+    chapterIndex: typeof extra.chapterIndex === 'number' ? extra.chapterIndex : -1,
+    totalChapters: typeof extra.totalChapters === 'number' ? extra.totalChapters : 1,
+    initialPageIndex: typeof extra.initialPageIndex === 'number' ? extra.initialPageIndex : 0,
     isLocal: true
   };
 }
 
-function openLocalFolder(folderPath) {
+function openLocalFolder(folderPath, extra = {}) {
   const baseName = path.basename(folderPath);
   const files = fs.readdirSync(folderPath)
     .filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase()))
@@ -64,14 +83,31 @@ function openLocalFolder(folderPath) {
   const imageUrls = files.map(f => toFileUrl(path.join(folderPath, f)));
   return {
     sourceUrl: toFileUrl(folderPath),
-    mangaTitle: baseName,
-    chapterTitle: `${baseName} (Local Folder • ${imageUrls.length} pages)`,
+    chapterPath: folderPath,
+    mangaTitle: extra.seriesTitle || baseName,
+    chapterTitle: extra.chapterTitle || `${baseName} (${imageUrls.length} pages)`,
     coverUrl: imageUrls[0],
     imageUrls,
     prevChapterUrl: '',
     nextChapterUrl: '',
+    prevChapter: extra.prevChapter || null,
+    nextChapter: extra.nextChapter || null,
+    seriesKey: extra.seriesKey || '',
+    chapterIndex: typeof extra.chapterIndex === 'number' ? extra.chapterIndex : -1,
+    totalChapters: typeof extra.totalChapters === 'number' ? extra.totalChapters : 1,
+    initialPageIndex: typeof extra.initialPageIndex === 'number' ? extra.initialPageIndex : 0,
     isLocal: true
   };
 }
 
-module.exports = { openLocalArchive, openLocalFolder };
+function openLocalChapter(chapterPath, kind, extra = {}) {
+  if (!fs.existsSync(chapterPath)) {
+    throw new Error(`File or folder not found:\n${chapterPath}\n\nTry clicking Rescan on your Library.`);
+  }
+  const actualKind = kind || (fs.statSync(chapterPath).isDirectory() ? 'folder' : 'archive');
+  return actualKind === 'folder'
+    ? openLocalFolder(chapterPath, extra)
+    : openLocalArchive(chapterPath, extra);
+}
+
+module.exports = { openLocalArchive, openLocalFolder, openLocalChapter };

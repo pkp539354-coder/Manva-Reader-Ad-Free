@@ -98,6 +98,9 @@ function renderHome() {
   $('statData').textContent = state.savedData || '0 KB';
   $('statRules').textContent = fmtNum(state.ruleCount || 0);
 
+  // Mapped Local Library (YACReader / Koodo Reader style)
+  renderLocalShelf();
+
   // Continue Reading
   const cont = $('continueSection');
   const cg = $('continueGrid');
@@ -134,6 +137,227 @@ function renderHome() {
     c.querySelector('.hub-sub').textContent = b.subtitle || b.url;
     c.onclick = () => window.kuroUI.navigate(b.url);
     hg.appendChild(c);
+  });
+}
+
+function renderLocalShelf() {
+  const lib = state?.localLibrary || { roots: [], series: [], progress: {} };
+  const roots = lib.roots || [];
+  const series = lib.series || [];
+  const progress = lib.progress || {};
+  const empty = $('localShelfEmpty');
+  const grid = $('localShelfGrid');
+  const stats = $('localLibStats');
+  const btnRescan = $('btnRescanLib');
+  const btnManage = $('btnManageLibRoots');
+
+  const hasRoots = roots.length > 0;
+  btnRescan.style.display = hasRoots ? '' : 'none';
+  btnManage.style.display = hasRoots ? '' : 'none';
+
+  if (!series.length) {
+    empty.classList.remove('hidden');
+    grid.classList.add('hidden');
+    stats.textContent = hasRoots ? '(0 series found — try Rescan or Folders)' : '';
+    return;
+  }
+
+  empty.classList.add('hidden');
+  grid.classList.remove('hidden');
+  const totalCh = series.reduce((sum, s) => sum + (s.chapters?.length || 0), 0);
+  stats.textContent = `(${series.length} series • ${totalCh} chapters)`;
+  grid.innerHTML = '';
+
+  series.forEach((s) => {
+    const prog = progress[s.key];
+    const chCount = s.chapters?.length || 0;
+    const card = document.createElement('div');
+    card.className = 'shelf-card';
+    card.title = `${s.title} — Click to pick chapter (double-click to resume)`;
+
+    const coverWrap = document.createElement('div');
+    coverWrap.className = 'shelf-cover';
+    if (s.coverUrl) {
+      const img = document.createElement('img');
+      img.src = s.coverUrl;
+      img.loading = 'lazy';
+      img.onerror = () => {
+        img.remove();
+        const fb = document.createElement('div');
+        fb.className = 'shelf-cover-fallback';
+        fb.textContent = (s.title || 'M')[0].toUpperCase();
+        coverWrap.insertBefore(fb, coverWrap.firstChild);
+      };
+      coverWrap.appendChild(img);
+    } else {
+      const fb = document.createElement('div');
+      fb.className = 'shelf-cover-fallback';
+      fb.textContent = (s.title || 'M')[0].toUpperCase();
+      coverWrap.appendChild(fb);
+    }
+
+    const badge = document.createElement('span');
+    badge.className = 'shelf-badge';
+    badge.textContent = `${chCount} ch`;
+    coverWrap.appendChild(badge);
+
+    const meta = document.createElement('div');
+    meta.className = 'shelf-meta';
+    const title = document.createElement('div');
+    title.className = 'shelf-title';
+    title.textContent = s.title;
+    const sub = document.createElement('div');
+    sub.className = 'shelf-sub';
+    if (prog?.lastChapterTitle) {
+      sub.textContent = prog.totalPages > 0
+        ? `Resume: ${prog.lastChapterTitle} (${Math.min((prog.lastPageIndex || 0) + 1, prog.totalPages)}/${prog.totalPages})`
+        : `Resume: ${prog.lastChapterTitle}`;
+    } else {
+      sub.textContent = s.chapters?.[0]?.title ? `Start: ${s.chapters[0].title}` : 'Open series';
+    }
+    meta.appendChild(title);
+    meta.appendChild(sub);
+
+    card.appendChild(coverWrap);
+    card.appendChild(meta);
+
+    let clickTimer = null;
+    card.onclick = () => {
+      if (clickTimer) return;
+      clickTimer = setTimeout(() => {
+        clickTimer = null;
+        openSeriesChapterPicker(s.key);
+      }, 190);
+    };
+    card.ondblclick = (e) => {
+      e.preventDefault();
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      window.kuroUI.localLibOpenSeriesDefault(s.key);
+    };
+
+    grid.appendChild(card);
+  });
+}
+
+function openLocalRootsModal() {
+  openModal('Mapped Library Folders', (body) => {
+    const lib = state?.localLibrary || { roots: [] };
+    const top = document.createElement('div');
+    top.className = 'btn-row';
+    top.style.marginBottom = '10px';
+    top.innerHTML = `<button id="lrAdd" class="primary-btn">+ Add Library Folder</button><button id="lrRescan" class="secondary-btn">↻ Rescan All</button>`;
+    body.appendChild(top);
+
+    top.querySelector('#lrAdd').onclick = async () => {
+      const res = await window.kuroUI.localLibAddRoot();
+      if (res?.ok) setTimeout(openLocalRootsModal, 150);
+    };
+    top.querySelector('#lrRescan').onclick = async () => {
+      await window.kuroUI.localLibRescan();
+      setTimeout(openLocalRootsModal, 150);
+    };
+
+    if (!lib.roots.length) {
+      const p = document.createElement('p');
+      p.style.color = 'var(--muted)';
+      p.textContent = 'No folders mapped yet. Click "+ Add Library Folder" to map your Manga/Manhwa directory.';
+      body.appendChild(p);
+      return;
+    }
+
+    const note = document.createElement('div');
+    note.style.cssText = 'font-size:11.5px;color:var(--muted);margin-bottom:8px';
+    note.textContent = 'Removing a folder only unmaps it from KuroShield — your files are never deleted.';
+    body.appendChild(note);
+
+    lib.roots.forEach((rootPath) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub">Mapped root folder</div></div><button class="icon-btn del" title="Unmap folder">✕</button>`;
+      row.querySelector('.list-row-title').textContent = rootPath;
+      row.querySelector('.del').onclick = async (e) => {
+        e.stopPropagation();
+        await window.kuroUI.localLibRemoveRoot(rootPath);
+        setTimeout(openLocalRootsModal, 150);
+      };
+      body.appendChild(row);
+    });
+  });
+}
+
+function openSeriesChapterPicker(seriesKey) {
+  const lib = state?.localLibrary || { series: [], progress: {} };
+  const s = (lib.series || []).find(x => x.key === seriesKey);
+  if (!s) { showToast('Series not found — try clicking Rescan'); return; }
+  const prog = lib.progress?.[seriesKey] || null;
+  const defaultCh = (prog?.lastChapterPath && s.chapters.find(c => c.path === prog.lastChapterPath)) || s.chapters[0];
+
+  openModal(s.title, (body) => {
+    const head = document.createElement('div');
+    head.className = 'ch-picker-head';
+    if (s.coverUrl) {
+      const cov = document.createElement('img');
+      cov.className = 'ch-picker-cover';
+      cov.src = s.coverUrl;
+      head.appendChild(cov);
+    }
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0';
+    const meta = document.createElement('div');
+    meta.style.cssText = 'font-size:12px;color:var(--muted);margin-bottom:8px';
+    meta.textContent = `${s.chapters.length} chapter(s) • ${s.folderPath}`;
+    const resumeBtn = document.createElement('button');
+    resumeBtn.className = 'primary-btn';
+    resumeBtn.textContent = prog?.lastChapterPath && defaultCh
+      ? `▶ Resume: ${defaultCh.title}`
+      : `▶ Start Reading: ${defaultCh?.title || 'Chapter 1'}`;
+    resumeBtn.onclick = () => {
+      closeModal();
+      window.kuroUI.localLibOpenChapter(s.key, defaultCh.path);
+    };
+    info.appendChild(meta);
+    info.appendChild(resumeBtn);
+    head.appendChild(info);
+    body.appendChild(head);
+
+    const search = document.createElement('input');
+    search.type = 'text';
+    search.placeholder = 'Filter chapters…';
+    search.style.cssText = 'width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px';
+    body.appendChild(search);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'ch-list';
+    body.appendChild(listEl);
+
+    const renderChapters = (q = '') => {
+      const needle = q.trim().toLowerCase();
+      listEl.innerHTML = '';
+      s.chapters.forEach((ch, idx) => {
+        if (needle && !ch.title.toLowerCase().includes(needle)) return;
+        const isCurrent = defaultCh && ch.path === defaultCh.path;
+        const row = document.createElement('div');
+        row.className = 'ch-row' + (isCurrent ? ' current' : '');
+        const left = document.createElement('span');
+        left.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1';
+        left.textContent = `${idx + 1}.  ${ch.title}`;
+        const right = document.createElement('span');
+        right.style.cssText = 'font-size:11px;color:var(--muted);flex-shrink:0';
+        right.textContent = isCurrent && prog?.lastChapterPath
+          ? 'Default / Last Read'
+          : (ch.kind === 'archive' ? 'CBZ/ZIP' : `${ch.pageCount} pg`);
+        row.appendChild(left);
+        row.appendChild(right);
+        row.onclick = () => {
+          closeModal();
+          window.kuroUI.localLibOpenChapter(s.key, ch.path);
+        };
+        listEl.appendChild(row);
+      });
+    };
+
+    search.oninput = () => renderChapters(search.value);
+    renderChapters('');
   });
 }
 
@@ -333,16 +557,67 @@ function openAdjustmentsPanel() {
 }
 
 function openLibraryPanel() {
-  openModal('Manga Library (Local Only)', (body) => {
-    const addBtn = document.createElement('button');
-    addBtn.className = 'primary-btn';
-    addBtn.textContent = '＋ Track Current Manga Page';
-    addBtn.onclick = () => { window.kuroUI.trackCurrentManga(); closeModal(); };
-    body.appendChild(addBtn);
+  openModal('Library — Local Shelf & Web Manga', (body) => {
+    const btnRow = document.createElement('div');
+    btnRow.className = 'btn-row';
+    btnRow.innerHTML = `
+      <button id="libAddRoot" class="primary-btn">+ Add Local Folder</button>
+      <button id="libRescan" class="secondary-btn">↻ Rescan</button>
+      <button id="libTrackWeb" class="secondary-btn">＋ Track Web Page</button>
+    `;
+    body.appendChild(btnRow);
+    btnRow.querySelector('#libAddRoot').onclick = async () => {
+      const r = await window.kuroUI.localLibAddRoot();
+      if (r?.ok) setTimeout(openLibraryPanel, 150);
+    };
+    btnRow.querySelector('#libRescan').onclick = async () => {
+      await window.kuroUI.localLibRescan();
+      setTimeout(openLibraryPanel, 150);
+    };
+    btnRow.querySelector('#libTrackWeb').onclick = () => { window.kuroUI.trackCurrentManga(); closeModal(); };
+
+    const localSeries = state?.localLibrary?.series || [];
+    const hLocal = document.createElement('div');
+    hLocal.style.cssText = 'font-size:12px;font-weight:700;color:var(--ember);margin:12px 0 6px';
+    hLocal.textContent = `LOCAL MAPPED SERIES (${localSeries.length})`;
+    body.appendChild(hLocal);
+
+    if (!localSeries.length) {
+      const p = document.createElement('p');
+      p.style.cssText = 'color:var(--muted);font-size:12px;margin:0 0 8px';
+      p.textContent = 'No local folder mapped yet. Click "+ Add Local Folder" to map your entire Manga/Manhwa library!';
+      body.appendChild(p);
+    } else {
+      localSeries.forEach((s) => {
+        const prog = state?.localLibrary?.progress?.[s.key];
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        row.innerHTML = `<div class="list-row-main"><div class="list-row-title"></div><div class="list-row-sub"></div></div><button class="secondary-btn" style="padding:4px 9px;font-size:11.5px">Resume</button>`;
+        row.querySelector('.list-row-title').textContent = s.title;
+        row.querySelector('.list-row-sub').textContent = prog?.lastChapterTitle
+          ? `${s.chapters.length} ch • Default: ${prog.lastChapterTitle}`
+          : `${s.chapters.length} ch • Start: ${s.chapters[0]?.title || 'Ch 1'}`;
+        row.onclick = (e) => {
+          if (e.target.tagName === 'BUTTON') {
+            closeModal();
+            window.kuroUI.localLibOpenSeriesDefault(s.key);
+            return;
+          }
+          openSeriesChapterPicker(s.key);
+        };
+        body.appendChild(row);
+      });
+    }
+
+    const hWeb = document.createElement('div');
+    hWeb.style.cssText = 'font-size:12px;font-weight:700;color:var(--teal);margin:14px 0 6px';
+    hWeb.textContent = `WEB MANGA LIBRARY (${state.library.length})`;
+    body.appendChild(hWeb);
+
     if (!state.library.length) {
       const p = document.createElement('p');
-      p.style.color = 'var(--muted)';
-      p.textContent = 'No manga tracked yet. Open any manga site and click Track!';
+      p.style.cssText = 'color:var(--muted);font-size:12px';
+      p.textContent = 'No web manga tracked yet. Open any manga site and click Track!';
       body.appendChild(p);
       return;
     }
@@ -816,19 +1091,38 @@ function applyReaderFilterCss() {
   $('readerStage').style.filter = parts.join(' ') || 'none';
 }
 
+function saveLocalReaderProgress() {
+  if (!readerChapter?.isLocal || !readerChapter?.seriesKey || !readerChapter?.chapterPath) return;
+  const total = readerChapter.imageUrls?.length || 0;
+  window.kuroUI.localLibSaveProgress({
+    seriesKey: readerChapter.seriesKey,
+    chapterPath: readerChapter.chapterPath,
+    pageIndex: readerPageIdx,
+    totalPages: total
+  });
+}
+
 function openReader(chapter) {
   readerChapter = chapter;
-  readerPageIdx = 0;
+  const maxIdx = Math.max(0, (chapter.imageUrls?.length || 1) - 1);
+  readerPageIdx = Math.max(0, Math.min(maxIdx, Number(chapter.initialPageIndex) || 0));
   readerZoom = 1.0;
   $('rdMangaTitle').textContent = chapter.mangaTitle || 'Manga Reader';
   $('rdChapterTitle').textContent = chapter.chapterTitle || '';
   $('rdMode').value = state?.settings?.readerMode || 'webtoon';
-  $('rdPrevCh').disabled = !chapter.prevChapterUrl;
-  $('rdNextCh').disabled = !chapter.nextChapterUrl;
-  $('rdSlider').max = Math.max(0, chapter.imageUrls.length - 1);
+  const hasPrev = !!(chapter.prevChapter || chapter.prevChapterUrl);
+  const hasNext = !!(chapter.nextChapter || chapter.nextChapterUrl);
+  $('rdPrevCh').disabled = !hasPrev;
+  $('rdNextCh').disabled = !hasNext;
+  $('rdChapters').classList.toggle('hidden', !chapter.seriesKey);
+  $('rdSlider').max = maxIdx;
   $('readerOverlay').classList.remove('hidden');
   applyReaderFilterCss();
   renderReaderStage();
+  const stage = $('readerStage');
+  if ($('rdMode').value === 'webtoon') {
+    stage.scrollTop = 0;
+  }
 }
 
 function renderReaderStage() {
@@ -845,6 +1139,34 @@ function renderReaderStage() {
       img.src = u;
       stage.appendChild(img);
     });
+    const hasPrev = !!(readerChapter.prevChapter || readerChapter.prevChapterUrl);
+    const hasNext = !!(readerChapter.nextChapter || readerChapter.nextChapterUrl);
+    if (hasPrev || hasNext || readerChapter.seriesKey) {
+      const foot = document.createElement('div');
+      foot.className = 'chapter-end-nav';
+      if (hasPrev) {
+        const bPrev = document.createElement('button');
+        bPrev.className = 'secondary-btn';
+        bPrev.textContent = readerChapter.prevChapter ? `‹ Prev: ${readerChapter.prevChapter.title}` : '‹ Previous Chapter';
+        bPrev.onclick = () => $('rdPrevCh').click();
+        foot.appendChild(bPrev);
+      }
+      if (readerChapter.seriesKey) {
+        const bList = document.createElement('button');
+        bList.className = 'secondary-btn';
+        bList.textContent = '☰ Chapters';
+        bList.onclick = () => $('rdChapters').click();
+        foot.appendChild(bList);
+      }
+      if (hasNext) {
+        const bNext = document.createElement('button');
+        bNext.className = 'primary-btn';
+        bNext.textContent = readerChapter.nextChapter ? `Next: ${readerChapter.nextChapter.title} ›` : 'Next Chapter ›';
+        bNext.onclick = () => $('rdNextCh').click();
+        foot.appendChild(bNext);
+      }
+      stage.appendChild(foot);
+    }
   } else if (mode === 'spread') {
     stage.classList.add('spread');
     const a = document.createElement('img'); a.src = urls[readerPageIdx] || '';
@@ -867,16 +1189,50 @@ function rdStep(delta) {
   const mode = $('rdMode').value;
   const step = mode === 'spread' ? 2 : 1;
   readerPageIdx = Math.max(0, Math.min(readerChapter.imageUrls.length - 1, readerPageIdx + delta * step));
+  saveLocalReaderProgress();
   renderReaderStage();
 }
 
-$('rdClose').onclick = () => { $('readerOverlay').classList.add('hidden'); rdLoupeActive = false; $('rdLoupeEl').classList.add('hidden'); window.kuroUI.setOverlayActive(false); };
+$('rdClose').onclick = () => {
+  saveLocalReaderProgress();
+  $('readerOverlay').classList.add('hidden');
+  rdLoupeActive = false;
+  $('rdLoupeEl').classList.add('hidden');
+  window.kuroUI.setOverlayActive(false);
+};
+$('rdHome').onclick = () => {
+  saveLocalReaderProgress();
+  $('readerOverlay').classList.add('hidden');
+  rdLoupeActive = false;
+  $('rdLoupeEl').classList.add('hidden');
+  window.kuroUI.setOverlayActive(false);
+  window.kuroUI.navigate(HOME_URL);
+};
+$('rdChapters').onclick = () => {
+  if (readerChapter?.seriesKey) openSeriesChapterPicker(readerChapter.seriesKey);
+};
 $('rdMode').onchange = (e) => { window.kuroUI.updateSettings({ readerMode: e.target.value }); renderReaderStage(); };
 $('rdPrevPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? 1 : -1);
 $('rdNextPage').onclick = () => rdStep($('rdMode').value === 'rtl' ? -1 : 1);
-$('rdSlider').oninput = (e) => { readerPageIdx = parseInt(e.target.value, 10); renderReaderStage(); };
-$('rdPrevCh').onclick = () => { if (readerChapter?.prevChapterUrl) { $('rdClose').click(); window.kuroUI.navigate(readerChapter.prevChapterUrl); } };
-$('rdNextCh').onclick = () => { if (readerChapter?.nextChapterUrl) { $('rdClose').click(); window.kuroUI.navigate(readerChapter.nextChapterUrl); } };
+$('rdSlider').oninput = (e) => { readerPageIdx = parseInt(e.target.value, 10); saveLocalReaderProgress(); renderReaderStage(); };
+$('rdPrevCh').onclick = () => {
+  if (readerChapter?.prevChapter) {
+    saveLocalReaderProgress();
+    window.kuroUI.localLibOpenChapter(readerChapter.prevChapter.seriesKey, readerChapter.prevChapter.path);
+  } else if (readerChapter?.prevChapterUrl) {
+    $('rdClose').click();
+    window.kuroUI.navigate(readerChapter.prevChapterUrl);
+  }
+};
+$('rdNextCh').onclick = () => {
+  if (readerChapter?.nextChapter) {
+    saveLocalReaderProgress();
+    window.kuroUI.localLibOpenChapter(readerChapter.nextChapter.seriesKey, readerChapter.nextChapter.path);
+  } else if (readerChapter?.nextChapterUrl) {
+    $('rdClose').click();
+    window.kuroUI.navigate(readerChapter.nextChapterUrl);
+  }
+};
 $('rdAdjust').onclick = openAdjustmentsPanel;
 $('rdTrack').onclick = () => { window.kuroUI.trackCurrentManga(); };
 $('rdLoupe').onclick = () => {
@@ -937,7 +1293,10 @@ $('btnUndoTab').onclick = () => window.kuroUI.undoCloseTab();
 $('btnBack').onclick = () => window.kuroUI.goBack();
 $('btnForward').onclick = () => window.kuroUI.goForward();
 $('btnReload').onclick = () => { const t = activeTab(); if (t?.meta?.loading) window.kuroUI.stop(); else window.kuroUI.reload(); };
-$('btnHome').onclick = () => window.kuroUI.navigate(HOME_URL);
+$('btnHome').onclick = () => {
+  if (!$('readerOverlay').classList.contains('hidden')) $('rdHome').click();
+  else window.kuroUI.navigate(HOME_URL);
+};
 $('btnBookmark').onclick = () => { const t = activeTab(); if (t && t.url !== HOME_URL) window.kuroUI.toggleBookmark(t.title, t.url); };
 $('btnLoupe').onclick = () => window.kuroUI.toggleLoupe();
 $('btnAdjust').onclick = openAdjustmentsPanel;
@@ -953,6 +1312,11 @@ $('btnMin').onclick = () => window.kuroUI.winMinimize();
 $('btnMax').onclick = () => window.kuroUI.winMaximize();
 $('btnClose').onclick = () => window.kuroUI.winClose();
 
+$('homeAddLib').onclick = () => window.kuroUI.localLibAddRoot();
+$('emptyAddLib').onclick = () => window.kuroUI.localLibAddRoot();
+$('btnAddLibInline').onclick = () => window.kuroUI.localLibAddRoot();
+$('btnRescanLib').onclick = () => window.kuroUI.localLibRescan();
+$('btnManageLibRoots').onclick = openLocalRootsModal;
 $('homeOpenCbz').onclick = () => window.kuroUI.openLocalArchive();
 $('homeOpenFolder').onclick = () => window.kuroUI.openLocalFolder();
 $('btnSeeLibrary').onclick = openLibraryPanel;
@@ -995,8 +1359,14 @@ window.addEventListener('keydown', (e) => {
     if (matchesCombo(e, sc.zoomIn)) { e.preventDefault(); readerZoom = Math.min(3.0, Math.round((readerZoom + 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
     if (matchesCombo(e, sc.zoomOut)) { e.preventDefault(); readerZoom = Math.max(0.4, Math.round((readerZoom - 0.1) * 100) / 100); applyReaderZoom(); showToast(`Reader Zoom: ${Math.round(readerZoom * 100)}%`); return; }
     if (matchesCombo(e, sc.zoomReset)) { e.preventDefault(); readerZoom = 1.0; applyReaderZoom(); showToast('Reader Zoom: 100%'); return; }
-    if (e.key === 'Escape') { $('rdClose').click(); return; }
+    if (e.key === 'Escape') {
+      if (!$('modalBackdrop').classList.contains('hidden')) { closeModal(); return; }
+      $('rdClose').click();
+      return;
+    }
     if (typing && !hasMod) return;
+    if (matchesCombo(e, sc.nextChapter)) { e.preventDefault(); $('rdNextCh').click(); return; }
+    if (matchesCombo(e, sc.prevChapter)) { e.preventDefault(); $('rdPrevCh').click(); return; }
     if (e.key === 'ArrowRight' || e.key === 'd') rdStep($('rdMode').value === 'rtl' ? -1 : 1);
     if (e.key === 'ArrowLeft' || e.key === 'a') rdStep($('rdMode').value === 'rtl' ? 1 : -1);
     return;

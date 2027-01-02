@@ -105,6 +105,14 @@ class LocalStore {
     this.scrollPositions = this._read('scroll_positions.json', {});
     this.customBlocked = this._read('custom_blocked.json', []);
     this.customAllowed = this._read('custom_allowed.json', []);
+    const rawLocalLib = this._read('local_library.json', { roots: [], series: [], progress: {}, scannedAt: 0 });
+    this.localLibrary = {
+      roots: Array.isArray(rawLocalLib.roots) ? rawLocalLib.roots : [],
+      series: Array.isArray(rawLocalLib.series) ? rawLocalLib.series : [],
+      progress: rawLocalLib.progress && typeof rawLocalLib.progress === 'object' ? rawLocalLib.progress : {},
+      scannedAt: rawLocalLib.scannedAt || 0
+    };
+    this.localCoversDir = path.join(this.dir, 'local_covers');
   }
 
   _file(name) {
@@ -155,6 +163,7 @@ class LocalStore {
     this._write('tabs.json', this.tabs.filter(t => !t.isPrivate));
     this._write('history.json', this.history.slice(0, 800));
     this._write('scroll_positions.json', this.scrollPositions);
+    this._write('local_library.json', this.localLibrary);
   }
 
   domainOf(url) {
@@ -171,6 +180,10 @@ class LocalStore {
   saveBookmarks() { this._write('bookmarks.json', this.bookmarks); }
   saveHistory() { this._writeDebounced('history.json', () => this.history.slice(0, 800)); }
   saveLibrary() { this._write('library.json', this.library); }
+  saveLocalLibrary(immediate = true) {
+    if (immediate) this._write('local_library.json', this.localLibrary);
+    else this._writeDebounced('local_library.json', () => this.localLibrary);
+  }
   saveTabs() { this._writeDebounced('tabs.json', () => this.tabs.filter(t => !t.isPrivate)); }
   saveClosedTabs() { this._write('closed_tabs.json', this.closedTabs.slice(0, 25)); }
   saveSiteShields() { this._write('site_shields.json', this.siteShields); }
